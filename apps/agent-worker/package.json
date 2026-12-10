@@ -1,0 +1,36 @@
+{
+  "name": "apps/agent-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@livekit/agents": "^0.5.0",
+    "livekit-server-sdk": "^2.0.0",
+    "@google/generative-ai": "^0.2.0",
+    "zod": "^3.22.0",
+    "pino": "^8.17.0",
+    "pino-pretty": "^10.3.0",
+    "dotenv": "^16.3.0",
+    "axios": "^1.6.0",
+    "@metamate/shared-types": "*",
+    "@metamate/agent-tools": "*",
+    "@metamate/product-intelligence": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3",
+    "eslint": "^8.55.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "vitest": "^1.0.0"
+  }
+}
