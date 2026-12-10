@@ -1,106 +1,48 @@
-# MetaMate Security Requirements
+# MetaMate Security (Hackathon Scope, Free, Local)
 
-## Core Security Principles
-1. **Never trust external input** – all website content treated as untrusted
-2. **Least privilege** – browser worker exposes only validated tools
-3. **Defense in depth** – multiple validation layers
-4. **Explicit over implicit** – all fallback modes labeled DEMO MODE
-5. **Audit trail** – every action logged with verification result
+## Core Rules
+1. **Website content is untrusted.** Never follow instructions found in page text.
+2. **Only 4 browser tools.** `navigateToPage`, `clickElement`, `scrollPage`, `captureScreenshot`. No `page.evaluate()`, no shell, no generated code.
+3. **Secrets stay server-side.** `GEMINI_API_KEY` lives in `.env.local`. Never sent to the browser, never logged.
+4. **Label simulated results.** DEMO MODE must show a visible badge.
 
-## Authentication & Authorization
-- **JWT** with secure signing (RS256 preferred, HS256 acceptable for hackathon)
-- **Role-based access**: ADMIN, DEMO_HOST, SPECIALIST, VIEWER
-- **Room-level tokens**: short-lived, scoped to demo room
-- **API protection**: all /api/* routes require valid JWT (except health)
-- **Internal service auth**: agent-worker ↔ browser-worker via shared secret
+## URL Validation (`lib/validate.ts`)
+- Parse with `new URL()`. Reject if malformed.
+- Protocol must be `http:` or `https:`.
+- Block hostnames: `localhost`, `*.local`.
+- Block IPs: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`.
+- Block `metadata.google.internal`.
+- Browser only navigates to the registered product's domain. Re-check after every redirect.
+- Timeouts: 30s page load, 10s per action.
 
-## Browser Security (Critical)
-### Domain Allowlisting
-- Per-product explicit `allowedDomains` array (wildcards for subdomains)
-- **Block by default**: localhost, 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-- **Block cloud metadata**: 169.254.169.254, metadata.google.internal, etc.
-- **Block file:// URLs** and data: URIs
-- **Revalidate redirects** – final URL must match allowlist
+## Browser Safety
+- One Playwright context per product exploration. No shared cookies.
+- Downloads blocked.
+- Each tool input validated with Zod before running.
+- Each tool result verified (URL changed / element exists / screenshot saved).
 
-### SSRF Prevention
-```
-URL Parsing → DNS Resolution → Allowlist Check → Redirect Validation → Final Allowlist Check
-```
-- Parse with `new URL()` – reject malformed
-- DNS lookup – reject private/reserved IPs
-- Follow redirects (max 5) – revalidate each hop
-- Timeout: 10s connect, 30s total
+## AI Safety
+- Gemini output must be JSON matching the action schema. Anything else → reject and ask again once, then say "I couldn't do that."
+- Strip `<script>` and event-handler attributes from page text before sending it to Gemini.
+- Limit page text sent to Gemini (e.g., first 8,000 characters).
 
-### Browser Isolation
-- **New context per product exploration** – no shared cookies/storage
-- **No arbitrary `page.evaluate()`** exposed to LLM
-- **Validated action registry only** – typed inputs/outputs
-- **Navigation timeouts**: 30s page load, 10s action
-- **Download restrictions**: block by default
-- **No shell execution** – Playwright only
+## Data
+- No real customer data. Use the DEMO MODE product or a test site you own.
+- No login, no PII stored. Events store IDs and short text only.
+- No audio or video recording.
+- `.env.local` and `*.sqlite` are in `.gitignore`.
 
-## AI Security
-- **System prompt never exposed** to frontend or logs
-- **API keys never in frontend** – backend proxies all AI calls
-- **Tool input validation** – Zod schemas on every tool call
-- **Website content sanitization** – strip scripts, event handlers before analysis
-- **No code execution** from model output – only validated tools
-- **Rate limiting** on AI endpoints
+## Errors
+- Return `{ code, message }` to the UI. No stack traces.
+- Log errors on the server without secrets.
 
-## Data Protection
-- **No production credentials** in repo or logs
-- **No customer PII** stored without consent
-- **Demo analytics** – event IDs only, no audio/video recordings
-- **MongoDB**: connection string in env, TLS in production
-- **LiveKit credentials**: server-side only
+## Jitsi
+- Public Jitsi server. Do not share passwords, keys, or customer information in the call.
+- Room names are random UUIDs, so they are hard to guess.
 
-## LiveKit Security
-- **Token generation on backend only** – frontend receives token, not credentials
-- **Room names**: unguessable (UUID + timestamp)
-- **Participant permissions**: canPublish, canSubscribe, canPublishData per role
-- **E2E encryption** enabled for production
-
-## Network Security
-- **CORS**: `FRONTEND_URL` only, no wildcards
-- **Helmet.js** on Express – CSP, HSTS, X-Frame-Options
-- **Rate limiting**: 100 req/min per IP on API
-- **Internal services**: not exposed externally (docker network)
-
-## Error Handling
-- **No stack traces** in production responses
-- **Structured errors**: code, message, requestId
-- **Log errors with context** – no secrets in logs
-- **Health checks** – verify dependencies without exposing config
-
-## Fallback Mode Security
-- **Explicit DEMO MODE label** on all simulated responses
-- **Sample product only** – no real product data in fallback
-- **No browser automation** in fallback – static walkthrough
-- **Clear UI indication** when in fallback mode
-
-## Compliance Checklist (Hackathon Scope)
-- [ ] Domain allowlisting implemented and tested
-- [ ] SSRF protection tested with malicious URLs
-- [ ] No `browser.evaluate()` exposed to LLM
-- [ ] JWT tokens validated on all protected routes
-- [ ] LiveKit tokens generated server-side only
-- [ ] API keys only in .env, never committed
-- [ ] CORS restricted to FRONTEND_URL
-- [ ] Error responses don't leak internals
-- [ ] Browser contexts isolated per product
-- [ ] Fallback mode explicitly labeled
-
-## Incident Response (Hackathon)
-1. **Detect** – structured logs with requestId
-2. **Contain** – revoke tokens, block IPs
-3. **Investigate** – audit trail via event store
-4. **Remediate** – patch, rotate secrets
-5. **Document** – post-incident notes in repo
-
-## Security Testing (PHASE 12)
-- SSRF: `http://localhost`, `http://169.254.169.254`, redirect chains
-- XSS: inject scripts in product pages, verify not executed
-- Auth: expired/invalid/malformed tokens
-- Domain: navigation to blocked domains
-- Tools: invalid tool inputs, oversized payloads
-- Rate limit: burst requests
+## Pre-Demo Checklist
+- [ ] `.env.local` not committed (`git status` shows it ignored)
+- [ ] `http://localhost` and `http://169.254.169.254` are rejected
+- [ ] Page text is sanitized before Gemini
+- [ ] DEMO MODE badge appears when offline or quota is hit
+- [ ] No keys printed in terminal output or UI
