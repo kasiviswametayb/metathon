@@ -28,9 +28,9 @@ for (const u of users) {
   }
 }
 
-// Seed a sample ready agent ("Acme Demo") if none exist
-const agentCount = (db().prepare('SELECT COUNT(*) AS c FROM agents').get() as { c: number }).c;
-if (agentCount === 0) {
+// Seed a sample ready agent ("Acme Demo") if it does not exist
+const acmeExisting = db().prepare("SELECT id FROM agents WHERE name = 'Acme Demo'").get();
+if (!acmeExisting) {
   const agentId = crypto.randomUUID();
   db().prepare('INSERT INTO agents (id, name, status) VALUES (?, ?, ?)').run(agentId, 'Acme Demo', 'ready');
   db()

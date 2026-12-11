@@ -51,17 +51,16 @@ export default function MeetingPage() {
       const status = data?.status ?? data?.meeting?.status;
       if (status === 'handoff') setHandoffActive(true);
       if (data?.participants) setParticipants(data.participants);
-      setMessages((prev) =>
-        prev.length > 0
-          ? prev
-          : [
-              {
-                id: 'welcome',
-                sender: 'agent',
-                text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Ask me anything about the product.`,
-              },
-            ]
-      );
+      setMessages((prev) => {
+        if (prev.length > 0) return prev;
+        const welcome: ChatMessage = {
+          id: 'welcome',
+          sender: 'agent',
+          text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Ask me anything about the product.`,
+        };
+        const restored = Array.isArray(data?.chatMessages) ? data.chatMessages : [];
+        return restored.length > 0 ? restored : [welcome];
+      });
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to join meeting room'));
     } finally {
@@ -349,14 +348,24 @@ export default function MeetingPage() {
                 <p className="text-xs text-slate-500">{speaking ? 'Speaking...' : asking ? 'Thinking...' : 'Ready'}</p>
               </div>
             </div>
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={voiceEnabled}
-                onChange={(e) => setVoiceEnabled(e.target.checked)}
-              />
-              Voice out
-            </label>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void sendQuestion('Give me a quick guided walkthrough of the main product features.')}
+                disabled={asking || status === 'ended'}
+                className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium hover:bg-blue-100 disabled:opacity-50"
+              >
+                Guided tour
+              </button>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={voiceEnabled}
+                  onChange={(e) => setVoiceEnabled(e.target.checked)}
+                />
+                Voice out
+              </label>
+            </div>
           </div>
 
           {/* Chat Feed */}

@@ -47,8 +47,50 @@ export async function scrapeProductUrl(url: string): Promise<{
       .filter((s) => s.length > 0 && s.length < 80)
       .slice(0, 30);
 
-    const combined = `Title: ${title}\nURL: ${actualUrl}\nLinks: ${cleanLinks.join(', ')}\n\nContent:\n${bodyText.slice(0, 10000)}`;
-    return { ok: true, text: combined, title, links: cleanLinks };
+    // Lightweight zero-setup crawl: visit up to 3 same-domain nav links
+    const subPages: string[] = [];
+    const anchorLoc = page.locator('a[href]');
+    const anchorCount = Math.min(await anchorLoc.count().catch(() => 0), 25);
+    const seenUrls = new Set<string>([actualUrl.split('#')[0]]);
+
+    for (let i = 0; i < anchorCount && subPages.length < 3; i++) {
+      const href = await anchorLoc.nth(i).getAttribute('href').catch(() => null);
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) continue;
+      let resolved: string;
+      try {
+        resolved = new URL(href, actualUrl).toString().split('#')[0];
+      } catch {
+        continue;
+      }
+      if (seenUrls.has(resolved) || !isAllowedHost(resolved, check.host)) continue;
+      seenUrls.add(resolved);
+
+      const subCheck = await validateProductUrlAsync(resolved);
+      if (!subCheck.ok || subCheck.host !== check.host) continue;
+
+      try {
+        await page.goto(resolved, { waitUntil: 'domcontentloaded', timeout: 8000 });
+        if (!isAllowedHost(page.url(), check.host)) continue;
+        const subTitle = await page.title().catch(() => '');
+        const subText = await page.locator('body').innerText().catch(() => '');
+        if (subText.trim()) {
+          subPages.push(`--- Subpage: ${subTitle} (${page.url()}) ---\n${subText.slice(0, 2000)}`);
+        }
+      } catch {
+        // Ignore unreachable subpages
+      }
+    }
+
+    const combined = [
+      `Title: ${title}`,
+      `URL: ${actualUrl}`,
+      `Links: ${cleanLinks.join(', ')}`,
+      '',
+      'Content:',
+      bodyText.slice(0, 6000),
+      ...subPages,
+    ].join('\n');
+    return { ok: true, text: combined.slice(0, 12000), title, links: cleanLinks };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Failed to scrape URL' };
   } finally {
@@ -170,6 +212,32 @@ export async function captureScreenshot(roomId: string): Promise<{ ok: boolean; 
     return { ok: true, buffer };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Screenshot failed' };
+  }
+}
+
+export async function getLivePageContext(roomId: string): Promise<{
+  url: string;
+  title: string;
+  clickables: string[];
+  headings: string[];
+} | null> {
+  const session = sessions.get(roomId);
+  if (!session) return null;
+
+  try {
+    const url = session.page.url();
+    const title = await session.page.title().catch(() => '');
+    const rawClickables = await session.page.locator('a, button').allInnerTexts().catch(() => []);
+    const clickables = Array.from(
+      new Set(rawClickables.map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 0 && s.length <= 60))
+    ).slice(0, 25);
+    const rawHeadings = await session.page.locator('h1, h2, h3').allInnerTexts().catch(() => []);
+    const headings = Array.from(
+      new Set(rawHeadings.map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 0 && s.length <= 100))
+    ).slice(0, 10);
+    return { url, title, clickables, headings };
+  } catch {
+    return null;
   }
 }
 

@@ -1,11 +1,39 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 
 const DB_PATH = process.env.SQLITE_PATH
   ? path.resolve(process.cwd(), process.env.SQLITE_PATH)
   : path.join(process.cwd(), 'metamate.db');
 
-const dbInstance = new Database(DB_PATH);
+const rawDb = new DatabaseSync(DB_PATH);
+
+const dbInstance = {
+  prepare(sql: string) {
+    return rawDb.prepare(sql);
+  },
+  exec(sql: string) {
+    return rawDb.exec(sql);
+  },
+  pragma(pragmaStmt: string) {
+    rawDb.exec(`PRAGMA ${pragmaStmt};`);
+  },
+  transaction<T>(fn: () => T): () => T {
+    return () => {
+      rawDb.exec('BEGIN IMMEDIATE;');
+      try {
+        const result = fn();
+        rawDb.exec('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          rawDb.exec('ROLLBACK;');
+        } catch {}
+        throw err;
+      }
+    };
+  },
+};
+
 dbInstance.pragma('journal_mode = WAL');
 dbInstance.pragma('foreign_keys = ON');
 
