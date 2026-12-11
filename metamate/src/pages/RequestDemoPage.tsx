@@ -9,15 +9,15 @@ interface PublicAgent {
 }
 
 export default function RequestDemoPage() {
-  const [agents, setAgents] = useState<PublicAgent[]>([]);
   const [prospectName, setProspectName] = useState('');
   const [prospectEmail, setProspectEmail] = useState('');
   const [agentId, setAgentId] = useState('');
-  const [preferredTime, setPreferredTime] = useState('Right now');
-  const [loading, setLoading] = useState(true);
+  const [preferredTime, setPreferredTime] = useState<any>("");
+  const [error, setError] = useState('');
+  const [roomId, setRoomId] = useState<string | null>(null);
+  const [agents, setAgents] = useState<PublicAgent[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [error, setError] = useState('');
 
   useEffect(() => {
     api
@@ -27,22 +27,53 @@ export default function RequestDemoPage() {
         setAgents(list);
         if (list.length > 0) setAgentId(list[0].id);
       })
-      .catch(() => setError('Could not load available product agents.'))
-      .finally(() => setLoading(false));
+      .catch(() => setError('Could not load available product agents.'));
   }, []);
+
+  const escapeHtml = (s: string) =>
+    s.replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!)
+    );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/requests', {
+      const response = await api.post('/requests', {
         prospect_name: prospectName,
         prospect_email: prospectEmail,
         agent_id: agentId,
-        preferred_time: preferredTime,
+        preferred_time: preferredTime || null,
       });
-      setSubmitted(true);
+
+      const room: string = response.data?.room_id || crypto.randomUUID();
+      const roomUrl = `${window.location.origin}/meet/${room}`;
+
+      const emailRes = await api.post('/mail/send', {
+        to: prospectEmail,
+        subject: 'Your MetaMate demo room link',
+        text: `Hi ${prospectName},\n\nYour demo room is ready.\n\nOpen this link when you are ready to start:\n${roomUrl}`,
+        html: `
+        <p>Hi ${escapeHtml(prospectName)},</p>
+        <p>Your demo room is ready.</p>
+        <div style="text-align: center; margin: 20px 0;">
+          <a href="${roomUrl}"
+             style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px;
+                    text-decoration: none; border-radius: 6px; font-weight: bold;">
+            Open Demo Room
+          </a>
+        </div>
+        <p>Open the link when you are ready to start.</p>
+      `,
+      });
+
+      if (emailRes.data?.ok) {
+        setRoomId(room);
+        setSubmitted(true);
+      } else {
+        setError('Failed to send email. Request saved pending email.');
+      }
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to submit request'));
     } finally {
@@ -74,11 +105,26 @@ export default function RequestDemoPage() {
                 setSubmitted(false);
                 setProspectName('');
                 setProspectEmail('');
+                setRoomId(null);
               }}
               className="mt-2 px-4 py-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-sm font-medium hover:bg-emerald-100"
             >
               Submit another request
             </button>
+            {roomId && (
+              <div className="mt-4">
+                <h3 className="text-sm font-medium text-slate-700">Meeting Room</h3>
+                <p className="text-sm text-slate-500">
+                  Room ID: <code>{roomId}</code>
+                </p>
+                <button
+                  onClick={() => window.open(`http://localhost:5173/meet/${roomId}`, '_blank')}
+                  className="mt-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                >
+                  Join Now
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -119,9 +165,7 @@ export default function RequestDemoPage() {
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
-                {loading ? (
-                  <div className="h-9 bg-slate-200 rounded-lg animate-pulse" />
-                ) : agents.length === 0 ? (
+                {agents.length === 0 ? (
                   <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
                     No product agents are available yet. Ask your team admin to create one.
                   </p>
@@ -144,11 +188,13 @@ export default function RequestDemoPage() {
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Preferred time</label>
                 <input
-                  value={preferredTime}
-                  onChange={(e) => setPreferredTime(e.target.value)}
-                  placeholder="Right now / Today 3:00 PM"
+                  type="datetime-local"
+                  required
+                  value={preferredTime || ''}
+                  onChange={(e) => setPreferredTime(e.target.value || null)}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                <p className="text-xs text-slate-500">Select date and time for the demo</p>
               </div>
 
               <button
