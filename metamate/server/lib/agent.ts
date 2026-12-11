@@ -556,6 +556,160 @@ export function isPaymentText(text: string): boolean {
   return PAYMENT_TEXT.test(text);
 }
 
+const SHOPEASE_ORIGIN = 'https://shopease-three-self.vercel.app';
+
+const SHOPEASE_PRODUCTS: { slug: string; name: string; hint: RegExp }[] = [
+  { slug: 'wireless-earbuds-pro', name: 'Wireless Earbuds Pro', hint: /earbud/ },
+  { slug: 'everyday-running-shoes', name: 'Everyday Running Shoes', hint: /shoe|running/ },
+  { slug: 'smart-fitness-watch', name: 'Smart Fitness Watch', hint: /watch|fitness/ },
+  { slug: 'classic-cotton-hoodie', name: 'Classic Cotton Hoodie', hint: /hoodie|cotton/ },
+];
+
+const ADMIN_DELETE_PRODUCTS: { name: string; hint: RegExp }[] = [
+  { name: 'Wireless Earbuds Pro', hint: /earbud/ },
+  { name: 'Everyday Running Shoes', hint: /shoe|running/ },
+  { name: 'Smart Fitness Watch', hint: /watch|fitness/ },
+  { name: 'Classic Cotton Hoodie', hint: /hoodie|cotton/ },
+  { name: 'Insulated Steel Bottle', hint: /bottle|steel/ },
+  { name: 'Ceramic Mug Set', hint: /mug|ceramic/ },
+  { name: 'Travel Laptop Backpack', hint: /backpack|laptop/ },
+  { name: 'Polarized Sunglasses', hint: /sunglass|polarized/ },
+];
+
+export interface ShopEasePlayStep {
+  goal: string;
+  tool: 'navigateToPage' | 'clickElement' | 'scrollPage' | 'typeIntoField';
+  args: Record<string, string>;
+  narrate?: boolean;
+  role?: string;
+}
+
+export function isShopEaseHost(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url).hostname.toLowerCase() === 'shopease-three-self.vercel.app';
+  } catch {
+    return false;
+  }
+}
+
+export function allowsShopEaseCheckout(question: string): boolean {
+  if (/credit card|card number|\bcvv\b/i.test(question)) return false;
+  return /purchas|\bbuy\b|place order|cash on delivery|\bcod\b|checkout/i.test(question);
+}
+
+function shopEaseProduct(question: string) {
+  return SHOPEASE_PRODUCTS.find((p) => p.hint.test(question)) ?? SHOPEASE_PRODUCTS[3];
+}
+
+function adminDeleteName(question: string) {
+  return ADMIN_DELETE_PRODUCTS.find((p) => p.hint.test(question))?.name ?? 'Polarized Sunglasses';
+}
+
+function shopEaseStep(
+  goal: string,
+  tool: ShopEasePlayStep['tool'],
+  args: Record<string, string>,
+  role: string,
+  narrate: boolean
+): ShopEasePlayStep {
+  return { goal, tool, args, role, narrate };
+}
+
+export function shopEasePlaybook(
+  question: string,
+  productUrl?: string | null
+): { say?: string; steps?: ShopEasePlayStep[] } | null {
+  if (!isShopEaseHost(productUrl)) return null;
+  const q = question.toLowerCase();
+  if (/\b(custom|quote|discount|contract|sla)\b/.test(q)) return null;
+
+  if (/\b(plan|plans|pricing|price|prices|fee|fees|cost)\b/.test(q)) {
+    return {
+      say: 'Starter is ₹1,499 a month with a 2% fee, Growth is ₹3,999 with a 0.5% fee, and Enterprise is ₹9,999 with no platform fee.',
+    };
+  }
+
+  const product = shopEaseProduct(q);
+  const productPage = `${SHOPEASE_ORIGIN}/?tab=catalog&product=${product.slug}`;
+  const cartPage = `${SHOPEASE_ORIGIN}/?tab=cart`;
+  const catalogPage = `${SHOPEASE_ORIGIN}/?tab=catalog`;
+  const adminPage = `${SHOPEASE_ORIGIN}/admin`;
+  const wantsAdmin = /\badmin\b|dashboard|restock|\bstock\b|merchant/.test(q);
+  const wantsPurchase = /purchas|\bbuy\b|place order|cash on delivery|\bcod\b|checkout/.test(q);
+  const wantsAdd = /add to (cart|bag|basket)/.test(q) || (/\badd\b/.test(q) && /\b(cart|bag|basket)\b/.test(q));
+
+  if (wantsAdmin && !wantsPurchase) {
+    if (/delete|remove/.test(q)) {
+      const name = adminDeleteName(q);
+      return {
+        steps: [
+          shopEaseStep('Open the admin area', 'navigateToPage', { url: adminPage }, 'admin', true),
+          shopEaseStep('Remove the product', 'clickElement', { selector: `Delete ${name}` }, 'admin', true),
+        ],
+      };
+    }
+    if (/create|publish|new product|add (a )?product/.test(q)) {
+      return {
+        steps: [
+          shopEaseStep('Open the admin area', 'navigateToPage', { url: adminPage }, 'admin', true),
+          shopEaseStep('Enter the product name', 'typeIntoField', { label: 'e.g. Desk LED Lamp', text: 'Demo Desk Lamp' }, 'admin', false),
+          shopEaseStep('Enter the product price', 'typeIntoField', { label: '₹1,399', text: '1499' }, 'admin', false),
+          shopEaseStep('Create the product', 'clickElement', { selector: 'Create Product' }, 'admin', false),
+          shopEaseStep('Add the product to the catalog', 'scrollPage', { direction: 'up', amount: '1600' }, 'admin', true),
+        ],
+      };
+    }
+    return {
+      steps: [shopEaseStep('Show the orders', 'navigateToPage', { url: adminPage }, 'admin', true)],
+    };
+  }
+
+  if (wantsPurchase) {
+    return {
+      steps: [
+        shopEaseStep('Open the product', 'navigateToPage', { url: productPage }, 'product', true),
+        shopEaseStep('Add the product', 'clickElement', { selector: `Add ${product.name}` }, 'product', true),
+        shopEaseStep('Open the cart', 'navigateToPage', { url: cartPage }, 'cart', false),
+        shopEaseStep('Enter the customer name', 'typeIntoField', { label: 'Enter full name', text: 'Demo Customer' }, 'checkout', false),
+        shopEaseStep('Enter the customer email', 'typeIntoField', { label: 'you@example.com', text: 'demo.customer@example.com' }, 'checkout', false),
+        shopEaseStep('Enter the address', 'typeIntoField', { label: 'House/Flat', text: '12 Demo Street' }, 'checkout', false),
+        shopEaseStep('Choose cash on delivery', 'clickElement', { selector: 'Cash (COD)' }, 'checkout', false),
+        shopEaseStep('Place the COD order', 'clickElement', { selector: 'Place Order' }, 'order', true),
+      ],
+    };
+  }
+
+  if (wantsAdd) {
+    return {
+      steps: [
+        shopEaseStep('Open the product', 'navigateToPage', { url: productPage }, 'product', true),
+        shopEaseStep('Add the product', 'clickElement', { selector: `Add ${product.name}` }, 'product', true),
+        shopEaseStep('Open the cart', 'navigateToPage', { url: cartPage }, 'cart', true),
+      ],
+    };
+  }
+
+  if (/\bcart\b/.test(q)) {
+    return { steps: [shopEaseStep('Open the cart', 'navigateToPage', { url: cartPage }, 'cart', true)] };
+  }
+  if (/\bcatalog\b|storefront|products/.test(q)) {
+    return { steps: [shopEaseStep('Open the catalog', 'navigateToPage', { url: catalogPage }, 'catalog', true)] };
+  }
+  if (/\bproduct\b|inspect|hoodie|earbud|shoe|watch/.test(q)) {
+    return { steps: [shopEaseStep('Open the product', 'navigateToPage', { url: productPage }, 'product', true)] };
+  }
+  return null;
+}
+
+function sameSpokenLine(a: string, b: string): boolean {
+  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const left = norm(a);
+  const right = norm(b);
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
 function taskWords(question: string): string[] {
   return question
     .toLowerCase()
@@ -628,29 +782,82 @@ export function spokenPurpose(purpose?: string | null): string | null {
   return text;
 }
 
-export async function explainWhatHappened(question: string, actions: string[], heading: string): Promise<string> {
-  const done = actions.filter(Boolean);
-  const fallback = done.length
-    ? `${done.join('. ')}.${heading ? ` This is ${heading}.` : ''}`
-    : heading
-      ? `This is ${heading}.`
-      : 'I showed that part of the product.';
-  if (!isLanguageModelAvailable() || done.length === 0) return fallback;
+function lineForStep(action: string, role: string): string {
+  const step = action.toLowerCase();
+  const adding = /\badd\b/.test(step);
+  if (role === 'order' || /place the cod|place order/.test(step)) return 'The cash-on-delivery order is placed.';
+  if (adding && (role === 'product' || role === 'cart')) return 'The product is added to the cart.';
+  if (role === 'product') return 'Opening the product.';
+  if (role === 'cart') return 'This is the cart.';
+  if (role === 'catalog') return 'This is the catalog, where a customer chooses a product.';
+  if (role === 'admin' && /remove|delete/.test(step)) return 'The product is removed from the catalog.';
+  if (role === 'admin' && /create|add the product|publish/.test(step)) return 'The new product is added to the catalog.';
+  if (role === 'admin') return 'This is the admin area for orders and stock.';
+  if (role === 'checkout') return '';
+  return '';
+}
+
+export async function captionForPage(opts: {
+  question?: string | null;
+  action: string;
+  role?: string | null;
+  alreadySaid?: string[];
+  narrate?: boolean;
+  ok: boolean;
+}): Promise<{ reply: string; demoMode: boolean }> {
+  if (opts.narrate === false) return { reply: '', demoMode: false };
+  const action = opts.action.trim();
+  const role = (opts.role || '').trim();
+  const already = opts.alreadySaid ?? [];
+  const fallback = opts.ok
+    ? lineForStep(action, role)
+    : "I couldn't complete that step.";
+  const fitsStep = (line: string) => {
+    const text = line.toLowerCase();
+    if (/enter your|delivery details|button|heading|menu|₹|\$|\bprice\b/.test(text)) return false;
+    if (role === 'order') return /placed|confirmed/.test(text);
+    if (role === 'cart') return /\bcart\b/.test(text);
+    if (role === 'admin' && /remove|delete/.test(action.toLowerCase())) return /removed|deleted/.test(text);
+    if (role === 'admin' && /create|add the product|publish/.test(action.toLowerCase())) {
+      return /added|created|published/.test(text) && /catalog|admin/.test(text) && !/\bcart\b/.test(text);
+    }
+    if (role === 'admin') return /admin|orders|stock/.test(text);
+    if (role === 'catalog') return /catalog/.test(text);
+    if (role === 'product' && /\badd\b/i.test(action)) return /\badd/.test(text);
+    if (role === 'product') return !/\badd/.test(text);
+    return true;
+  };
+  const accept = (reply: string, strict: boolean) => {
+    const line = reply.replace(/\s+/g, ' ').trim();
+    if (!line || line.length > 140) return '';
+    if ((line.match(/[.!?]/g) || []).length > 1) return '';
+    if (/is where you can use/i.test(line)) return '';
+    if (strict && !fitsStep(line)) return '';
+    if (already.some((prev) => sameSpokenLine(line, prev))) return '';
+    return line;
+  };
+
+  const ready = accept(fallback, opts.ok);
+  if (!isLanguageModelAvailable()) return { reply: ready, demoMode: !ready };
   try {
+    const prior = already.filter(Boolean).slice(-6).join(' | ') || 'none';
     const res = await completeJson(`
-You just performed a live product demo. Answer the prospect in 1 or 2 sentences.
-Question: ${question}
-What you did: ${done.join('; ')}
-Page heading now: ${heading || 'unknown'}
-Do not list menus, buttons, prices, or read the screen. Do not say "is where you can use".
+Write ONE short sentence that answers the question by explaining this step.
+Question: ${opts.question?.trim() || 'Show this part of the product.'}
+Step: ${action || role || 'show this page'}
+Page role: ${role || 'page'}
+Already said: ${prior}
+Do not mention headings, buttons, prices, or any text on the screen.
+Do not repeat a line already said.
+Say the product is being added only when the step is the add.
 Return JSON only: {"reply":"..."}
 `);
-    const reply = typeof res?.reply === 'string' ? res.reply.trim() : '';
-    if (reply && !/is where you can use/i.test(reply)) return reply;
+    const spoken = accept(typeof res?.reply === 'string' ? res.reply : '', true);
+    if (spoken) return { reply: spoken, demoMode: false };
   } catch {
-    // The plain sentence is enough.
+    // The prepared line still answers the step.
   }
-  return fallback;
+  return { reply: ready, demoMode: false };
 }
 
 export function scrubSecret(reply: string, secret?: string | null): string {

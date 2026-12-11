@@ -37,10 +37,21 @@ export default function MeetingPage() {
   const [ending, setEnding] = useState(false);
   const [copied, setCopied] = useState(false);
   const [tourProgress, setTourProgress] = useState<{ current: number; total: number } | null>(null);
+  const [caption, setCaption] = useState('');
 
   const recognitionRef = useRef<any>(null);
   const autoStartedRef = useRef(false);
   const tourCancelledRef = useRef(false);
+  const saidRef = useRef<string[]>([]);
+  const pendingShot = useRef<{ id: number; resolve: () => void } | null>(null);
+
+  function sameLine(a: string, b: string) {
+    const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const left = norm(a);
+    const right = norm(b);
+    if (!left || !right) return false;
+    return left === right || left.includes(right) || right.includes(left);
+  }
 
   const isTeam = !!user;
   const canControl = user?.role === 'ADMIN' || user?.role === 'SALES';
@@ -104,9 +115,13 @@ export default function MeetingPage() {
     const nextUrl = `/api/meetings/${roomId}/screenshot?t=${screenshotTick}`;
     const img = new Image();
     img.onload = () => {
-      if (!cancelled) {
-        setDisplayedScreenshotSrc(nextUrl);
-        setHasScreenshot(true);
+      if (cancelled) return;
+      setDisplayedScreenshotSrc(nextUrl);
+      setHasScreenshot(true);
+      if (pendingShot.current?.id === screenshotTick) {
+        const resolve = pendingShot.current.resolve;
+        pendingShot.current = null;
+        resolve();
       }
     };
     img.src = nextUrl;
@@ -115,14 +130,22 @@ export default function MeetingPage() {
     };
   }, [roomId, !!roomData, screenshotTick]);
 
-  function speakText(text: string) {
-    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.onstart = () => setSpeaking(true);
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(utter);
+  function waitForScreenshot(): Promise<void> {
+    const id = Date.now();
+    setScreenshotTick(id);
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (pendingShot.current?.id === id) pendingShot.current = null;
+        resolve();
+      }, 4000);
+      pendingShot.current = {
+        id,
+        resolve: () => {
+          window.clearTimeout(timer);
+          resolve();
+        },
+      };
+    });
   }
 
   function speakTextAsync(text: string): Promise<void> {
@@ -151,10 +174,28 @@ export default function MeetingPage() {
   function stopGuidedWalkthrough() {
     tourCancelledRef.current = true;
     setTourRunning(false);
+    saidRef.current = [];
+    setCaption('');
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setSpeaking(false);
+  }
+
+  async function playLine(text: string, tool?: string) {
+    const line = text.trim();
+    if (!line || tourCancelledRef.current) return;
+    if (saidRef.current.some((prev) => sameLine(line, prev)) || sameLine(line, caption)) return;
+    await waitForScreenshot();
+    if (tourCancelledRef.current) return;
+    if (saidRef.current.some((prev) => sameLine(line, prev))) return;
+    saidRef.current = [...saidRef.current, line].slice(-8);
+    setCaption(line);
+    setMessages((prev) => [
+      ...prev,
+      { id: `cap-${Date.now()}`, sender: 'agent', text: line, tool },
+    ]);
+    await speakTextAsync(line);
   }
 
   async function startGuidedWalkthrough() {
@@ -188,28 +229,18 @@ export default function MeetingPage() {
         if (tourCancelledRef.current) break;
         setTourProgress({ current: i + 1, total: steps.length });
         setAsking(true);
-        const res = await api.post(`/meetings/${roomId}/walkthrough/step`, { step: steps[i] });
+        const res = await api.post(`/meetings/${roomId}/walkthrough/step`, {
+          step: steps[i],
+          alreadySaid: saidRef.current,
+        });
         setAsking(false);
         if (tourCancelledRef.current) break;
 
         const data = res.data?.data;
         if (data?.demoMode) setDemoMode(true);
-        setScreenshotTick(Date.now());
-
         const replyText = data?.reply || '';
         const toolLabel = data?.tool ? String(data.tool) : 'tour';
-        if (replyText) {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `wt-${i}-${Date.now()}`,
-              sender: 'agent',
-              text: replyText,
-              tool: `${toolLabel} (${i + 1}/${steps.length})`,
-            },
-          ]);
-          await speakTextAsync(replyText);
-        }
+        if (replyText) await playLine(replyText, `${toolLabel} (${i + 1}/${steps.length})`);
       }
     } catch (err) {
       setAsking(false);
@@ -255,6 +286,9 @@ export default function MeetingPage() {
     const q = (overrideText ?? question).trim();
     if (!q || !roomId || asking) return;
     if (tourRunning) stopGuidedWalkthrough();
+    tourCancelledRef.current = false;
+    saidRef.current = [];
+    setCaption('');
     if (!overrideText) setQuestion('');
 
     if (!silentPrompt) {
@@ -264,18 +298,36 @@ export default function MeetingPage() {
 
     try {
       const res = await api.post(`/meetings/${roomId}/ask`, { question: q });
-      const data = res.data?.data;
+      let data = res.data?.data;
       if (data?.demoMode) setDemoMode(true);
-      if (data?.tool === 'handoff' || data?.handoff) setHandoffActive(true);
       if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
 
-      const replyText = data?.reply || 'Done.';
-      setMessages((prev) => [
-        ...prev,
-        { id: `a-${Date.now()}`, sender: 'agent', text: replyText, tool: data?.tool },
-      ]);
-      void speakText(replyText);
-      setScreenshotTick(Date.now());
+      const steps = Array.isArray(data?.steps) ? data.steps : [];
+      if (steps.length > 0) {
+        for (let i = 0; i < steps.length; i++) {
+          if (tourCancelledRef.current) break;
+          const stepRes = await api.post(`/meetings/${roomId}/walkthrough/step`, {
+            step: steps[i],
+            question: q,
+            alreadySaid: saidRef.current,
+          });
+          const stepData = stepRes.data?.data;
+          if (stepData?.demoMode) setDemoMode(true);
+          if (steps[i]?.narrate !== false && stepData?.reply) await playLine(stepData.reply, stepData.tool);
+        }
+        return;
+      }
+
+      for (let i = 0; i < 8; i++) {
+        if (tourCancelledRef.current) break;
+        if (data?.tool === 'handoff' || data?.handoff) setHandoffActive(true);
+        if (data?.reply) await playLine(data.reply, data.tool);
+        if (!data?.continue) break;
+        const next = await api.post(`/meetings/${roomId}/ask`, { question: q, prior: data.prior || '' });
+        data = next.data?.data;
+        if (data?.demoMode) setDemoMode(true);
+        if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
+      }
     } catch (err) {
       const msg = extractErrorMessage(err, 'Failed to process question');
       setMessages((prev) => [...prev, { id: `e-${Date.now()}`, sender: 'system', text: msg }]);
@@ -439,6 +491,13 @@ export default function MeetingPage() {
                 alt="Live product view"
                 className="max-w-full max-h-full rounded border border-slate-700 object-contain block"
               />
+            )}
+            {caption && (
+              <div className="absolute inset-x-4 bottom-4 flex justify-center pointer-events-none">
+                <p className="max-w-3xl rounded-md bg-black/75 px-4 py-2 text-center text-sm leading-snug text-white">
+                  {caption}
+                </p>
+              </div>
             )}
             {!hasScreenshot && (
               <div className="text-center p-6 space-y-2">

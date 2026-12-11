@@ -123,8 +123,10 @@ export const ActionSchema = z.object({
 
 export const WalkthroughStepSchema = z.object({
   goal: z.string().min(1),
-  tool: z.enum(['navigateToPage', 'clickElement', 'scrollPage']),
+  tool: z.enum(['navigateToPage', 'clickElement', 'scrollPage', 'typeIntoField']),
   args: z.record(z.string(), z.any()).default({}),
+  narrate: z.boolean().optional(),
+  role: z.string().max(40).optional(),
 });
 
 export type Agent = z.infer<typeof AgentSchema>;
