@@ -8,13 +8,33 @@ interface MeetingBrowserSession {
 }
 
 let sharedBrowser: Browser | null = null;
+let sharedContext: BrowserContext | null = null;
 const sessions = new Map<string, MeetingBrowserSession>();
+const openingLocks = new Map<string, Promise<{ ok: boolean; error?: string }>>();
 
 async function getBrowser(): Promise<Browser> {
   if (!sharedBrowser || !sharedBrowser.isConnected()) {
-    sharedBrowser = await chromium.launch({ headless: false });
+    sharedContext = null;
+    const headless = process.env.PLAYWRIGHT_HEADLESS === 'true';
+    sharedBrowser = await chromium.launch({ headless });
+    sharedBrowser.on('disconnected', () => {
+      sharedBrowser = null;
+      sharedContext = null;
+      sessions.clear();
+    });
   }
   return sharedBrowser;
+}
+
+async function getSharedContext(): Promise<BrowserContext> {
+  const browser = await getBrowser();
+  if (!sharedContext) {
+    sharedContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false });
+    sharedContext.on('close', () => {
+      sharedContext = null;
+    });
+  }
+  return sharedContext;
 }
 
 export async function scrapeProductUrl(url: string): Promise<{
@@ -47,8 +67,50 @@ export async function scrapeProductUrl(url: string): Promise<{
       .filter((s) => s.length > 0 && s.length < 80)
       .slice(0, 30);
 
-    const combined = `Title: ${title}\nURL: ${actualUrl}\nLinks: ${cleanLinks.join(', ')}\n\nContent:\n${bodyText.slice(0, 10000)}`;
-    return { ok: true, text: combined, title, links: cleanLinks };
+    // Lightweight zero-setup crawl: visit up to 3 same-domain nav links
+    const subPages: string[] = [];
+    const anchorLoc = page.locator('a[href]');
+    const anchorCount = Math.min(await anchorLoc.count().catch(() => 0), 25);
+    const seenUrls = new Set<string>([actualUrl.split('#')[0]]);
+
+    for (let i = 0; i < anchorCount && subPages.length < 3; i++) {
+      const href = await anchorLoc.nth(i).getAttribute('href').catch(() => null);
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) continue;
+      let resolved: string;
+      try {
+        resolved = new URL(href, actualUrl).toString().split('#')[0];
+      } catch {
+        continue;
+      }
+      if (seenUrls.has(resolved) || !isAllowedHost(resolved, check.host)) continue;
+      seenUrls.add(resolved);
+
+      const subCheck = await validateProductUrlAsync(resolved);
+      if (!subCheck.ok || subCheck.host !== check.host) continue;
+
+      try {
+        await page.goto(resolved, { waitUntil: 'domcontentloaded', timeout: 8000 });
+        if (!isAllowedHost(page.url(), check.host)) continue;
+        const subTitle = await page.title().catch(() => '');
+        const subText = await page.locator('body').innerText().catch(() => '');
+        if (subText.trim()) {
+          subPages.push(`--- Subpage: ${subTitle} (${page.url()}) ---\n${subText.slice(0, 2000)}`);
+        }
+      } catch {
+        // Ignore unreachable subpages
+      }
+    }
+
+    const combined = [
+      `Title: ${title}`,
+      `URL: ${actualUrl}`,
+      `Links: ${cleanLinks.join(', ')}`,
+      '',
+      'Content:',
+      bodyText.slice(0, 6000),
+      ...subPages,
+    ].join('\n');
+    return { ok: true, text: combined.slice(0, 12000), title, links: cleanLinks };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Failed to scrape URL' };
   } finally {
@@ -60,26 +122,35 @@ export async function scrapeProductUrl(url: string): Promise<{
 
 export async function ensureMeetingPage(roomId: string, url: string): Promise<{ ok: boolean; error?: string }> {
   if (sessions.has(roomId)) return { ok: true };
-  const check = await validateProductUrlAsync(url);
-  if (!check.ok) return { ok: false, error: check.error };
+  const pending = openingLocks.get(roomId);
+  if (pending) return pending;
 
-  try {
-    const browser = await getBrowser();
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false });
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const task = (async (): Promise<{ ok: boolean; error?: string }> => {
+    const check = await validateProductUrlAsync(url);
+    if (!check.ok) return { ok: false, error: check.error };
 
-    const actualUrl = page.url();
-    if (!isAllowedHost(actualUrl, check.host)) {
-      await context.close().catch(() => {});
-      return { ok: false, error: 'Redirected outside allowed product domain' };
+    try {
+      const context = await getSharedContext();
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+
+      const actualUrl = page.url();
+      if (!isAllowedHost(actualUrl, check.host)) {
+        await page.close().catch(() => {});
+        return { ok: false, error: 'Redirected outside allowed product domain' };
+      }
+
+      sessions.set(roomId, { context, page, productHost: check.host });
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? 'Failed to open product URL' };
+    } finally {
+      openingLocks.delete(roomId);
     }
+  })();
 
-    sessions.set(roomId, { context, page, productHost: check.host });
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message ?? 'Failed to open product URL' };
-  }
+  openingLocks.set(roomId, task);
+  return task;
 }
 
 export async function navigateToPage(roomId: string, url: string, productHost?: string) {
@@ -173,10 +244,36 @@ export async function captureScreenshot(roomId: string): Promise<{ ok: boolean; 
   }
 }
 
+export async function getLivePageContext(roomId: string): Promise<{
+  url: string;
+  title: string;
+  clickables: string[];
+  headings: string[];
+} | null> {
+  const session = sessions.get(roomId);
+  if (!session) return null;
+
+  try {
+    const url = session.page.url();
+    const title = await session.page.title().catch(() => '');
+    const rawClickables = await session.page.locator('a, button').allInnerTexts().catch(() => []);
+    const clickables = Array.from(
+      new Set(rawClickables.map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 0 && s.length <= 60))
+    ).slice(0, 25);
+    const rawHeadings = await session.page.locator('h1, h2, h3').allInnerTexts().catch(() => []);
+    const headings = Array.from(
+      new Set(rawHeadings.map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 0 && s.length <= 100))
+    ).slice(0, 10);
+    return { url, title, clickables, headings };
+  } catch {
+    return null;
+  }
+}
+
 export async function closeMeetingBrowser(roomId: string) {
   const session = sessions.get(roomId);
   if (session) {
     sessions.delete(roomId);
-    await session.context.close().catch(() => {});
+    await session.page.close().catch(() => {});
   }
 }
