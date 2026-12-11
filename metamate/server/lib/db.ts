@@ -76,6 +76,9 @@ function migrateLegacyTables() {
     if (tableExists('agents') && !hasColumn('agents', 'progress')) {
       dbInstance.exec('ALTER TABLE agents ADD COLUMN progress TEXT;');
     }
+    if (tableExists('agents') && !hasColumn('agents', 'product_name')) {
+      dbInstance.exec('ALTER TABLE agents ADD COLUMN product_name TEXT;');
+    }
     if (tableExists('products')) {
       dbInstance.exec('DROP TABLE products;');
     }
@@ -225,6 +228,10 @@ export function initDb() {
       FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
     );
   `);
+
+  if (tableExists('agents') && !hasColumn('agents', 'product_name')) {
+    dbInstance.exec('ALTER TABLE agents ADD COLUMN product_name TEXT;');
+  }
 
   // Seed default Jitsi / Meet / Teams integration rows if empty
   const connCount = (dbInstance.prepare('SELECT COUNT(*) AS c FROM meeting_connections').get() as { c: number }).c;

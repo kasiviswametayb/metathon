@@ -33,6 +33,7 @@ export interface Feature {
 export interface Agent {
   id: string;
   name: string;
+  product_name?: string | null;
   status: string;
   scrape_level?: string;
   progress?: string | null;

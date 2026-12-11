@@ -306,6 +306,40 @@ export function demoFallbackWalkthrough(
   return steps.slice(0, 5);
 }
 
+export function shopEaseCustomerTour(): WalkthroughStep[] {
+  const origin = 'https://shopease-three-self.vercel.app';
+  return [
+    {
+      goal: 'Open the catalog',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=catalog` },
+      narrate: true,
+      role: 'catalog',
+    },
+    {
+      goal: 'Open the product',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=catalog&product=classic-cotton-hoodie` },
+      narrate: true,
+      role: 'product',
+    },
+    {
+      goal: 'Open the cart',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=cart` },
+      narrate: true,
+      role: 'cart',
+    },
+    {
+      goal: 'Show the staff area',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/admin` },
+      narrate: true,
+      role: 'admin',
+    },
+  ];
+}
+
 export async function planWalkthrough(
   features: { name: string; description?: string | null }[],
   knowledgeText: string,
@@ -313,6 +347,9 @@ export async function planWalkthrough(
   livePage?: LivePageContext | null,
   pages?: StoredPage[]
 ): Promise<{ steps: WalkthroughStep[]; demoMode: boolean }> {
+  if (isShopEaseHost(productUrl)) {
+    return { steps: shopEaseCustomerTour(), demoMode: false };
+  }
   if (pages && pages.length > 0) {
     const steps = pages.slice(0, 6).map((page) => ({
       goal: spokenPurpose(page.purpose) || page.title || 'this page',
@@ -588,6 +625,14 @@ export interface ShopEasePlayStep {
   role?: string;
 }
 
+export function productDisplayName(agentName?: string | null, productName?: string | null): string {
+  const stored = productName?.trim();
+  if (stored) return stored;
+  const name = (agentName || '').trim();
+  const stripped = name.replace(/\s+demo$/i, '').trim();
+  return stripped || name || 'the product';
+}
+
 export function isShopEaseHost(url?: string | null): boolean {
   if (!url) return false;
   try {
@@ -786,6 +831,23 @@ export function spokenPurpose(purpose?: string | null): string | null {
   return text;
 }
 
+function tourLine(action: string, role: string): string {
+  const step = action.toLowerCase();
+  if (role === 'catalog') {
+    return 'This is the catalog, where a customer looks through the products. They can browse by category and open the item they want.';
+  }
+  if (role === 'product' && !/\badd\b/.test(step)) {
+    return 'This is the product page, where the shopper looks at one item before deciding to buy. It is the step between browsing and the cart.';
+  }
+  if (role === 'cart' && !/\badd\b/.test(step)) {
+    return 'This is the cart, where the chosen products are gathered. The shopper can review them and change the quantity before placing an order.';
+  }
+  if (role === 'admin' && !/remove|delete|create|publish|add the product/.test(step)) {
+    return 'This is the admin area, where staff see orders and inventory. They can check what sold and how much stock is left.';
+  }
+  return '';
+}
+
 function lineForStep(action: string, role: string): string {
   const step = action.toLowerCase();
   const adding = /\badd\b/.test(step);
@@ -796,14 +858,14 @@ function lineForStep(action: string, role: string): string {
   if (role === 'catalog') return 'This is the catalog, where a customer chooses a product.';
   if (role === 'admin' && /remove|delete/.test(step)) return 'The product is removed from the catalog.';
   if (role === 'admin' && /create|add the product|publish/.test(step)) return 'The new product is added to the catalog.';
-  if (role === 'admin') return 'This is the admin area for orders and stock.';
+  if (role === 'admin') return 'This is where staff see orders and inventory.';
   if (role === 'checkout') return '';
-  const cleaned = action.replace(/[.!?]+/g, '').replace(/\s+/g, ' ').trim();
-  if (!cleaned || /enter your|delivery details|button|heading|menu|₹|\$|\bprice\b/i.test(cleaned)) {
-    return 'Showing this section of the product.';
+  const goal = action.replace(/\s+/g, ' ').trim();
+  const sentences = goal.match(/[.!?]/g)?.length ?? 0;
+  if (goal && goal.length <= 140 && sentences <= 1 && !/₹|\$|\bprice\b|button|heading/i.test(goal)) {
+    return /[.!?]$/.test(goal) ? goal : `${goal}.`;
   }
-  const sentence = /^showing\b|^this is\b|^opening\b/i.test(cleaned) ? cleaned : `Showing ${cleaned}`;
-  return `${sentence.slice(0, 135)}.`;
+  return 'This is the next part of the product.';
 }
 
 export async function captionForPage(opts: {
@@ -818,8 +880,9 @@ export async function captionForPage(opts: {
   const action = opts.action.trim();
   const role = (opts.role || '').trim();
   const already = opts.alreadySaid ?? [];
+  const touring = !opts.question?.trim();
   const fallback = opts.ok
-    ? lineForStep(action, role)
+    ? (touring && tourLine(action, role)) || lineForStep(action, role)
     : "I couldn't complete that step.";
   const fitsStep = (line: string) => {
     const text = line.toLowerCase();
@@ -830,7 +893,7 @@ export async function captionForPage(opts: {
     if (role === 'admin' && /create|add the product|publish/.test(action.toLowerCase())) {
       return /added|created|published/.test(text) && /catalog|admin/.test(text) && !/\bcart\b/.test(text);
     }
-    if (role === 'admin') return /admin|orders|stock/.test(text);
+    if (role === 'admin') return /admin|orders|inventory|stock/.test(text);
     if (role === 'catalog') return /catalog/.test(text);
     if (role === 'product' && /\badd\b/i.test(action)) return /\badd/.test(text);
     if (role === 'product') return !/\badd/.test(text);
@@ -838,8 +901,10 @@ export async function captionForPage(opts: {
   };
   const accept = (reply: string, strict: boolean) => {
     const line = reply.replace(/\s+/g, ' ').trim();
-    if (!line || line.length > 140) return '';
-    if ((line.match(/[.!?]/g) || []).length > 1) return '';
+    const maxSentences = touring ? 3 : 1;
+    const maxLength = touring ? 360 : 140;
+    if (!line || line.length > maxLength) return '';
+    if ((line.match(/[.!?]/g) || []).length > maxSentences) return '';
     if (/is where you can use/i.test(line)) return '';
     if (strict && !fitsStep(line)) return '';
     if (already.some((prev) => sameSpokenLine(line, prev))) return '';
@@ -850,9 +915,12 @@ export async function captionForPage(opts: {
   if (!isLanguageModelAvailable()) return { reply: ready, demoMode: true };
   try {
     const prior = already.filter(Boolean).slice(-6).join(' | ') || 'none';
+    const lengthRule = touring
+      ? 'Write TWO short sentences about what this page is for. Use a third sentence only if two are not enough. Never write more than three.'
+      : 'Write ONE short sentence that answers the question by explaining this step.';
     const res = await completeJson(`
-Write ONE short sentence that answers the question by explaining this step.
-Question: ${opts.question?.trim() || 'Show this part of the product.'}
+${lengthRule}
+Question: ${opts.question?.trim() || 'Walk through this part of the product.'}
 Step: ${action || role || 'show this page'}
 Page role: ${role || 'page'}
 Already said: ${prior}
