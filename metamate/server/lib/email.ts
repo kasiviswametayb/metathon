@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import nodemailer, { type Transporter } from 'nodemailer';
 
 const sender = process.env.SMTP_FROM ?? 'hello@example.com';
