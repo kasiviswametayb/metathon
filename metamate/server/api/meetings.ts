@@ -9,16 +9,13 @@ import { validateProductUrlAsync, WalkthroughStepSchema, ActionSchema } from '..
 import { completeJson, isLanguageModelAvailable } from '../lib/gemini.ts';
 import {
   buildActPrompt,
+  captionForPage,
   demoFallbackAnswer,
   isOutOfScope,
   isPaymentText,
   matchShowPage,
   matchWorkflow,
-  narrateWalkthroughStep,
   nextTaskAction,
-  explainWhatHappened,
-  pagePurpose,
-  spokenPurpose,
   parseNavigationMap,
   planWalkthrough,
   scrubSecret,
@@ -374,7 +371,10 @@ router.post('/:roomId/walkthrough/plan', async (req, res) => {
 // POST /api/meetings/:roomId/walkthrough/step - execute 1 tour step, refresh screenshot, narrate
 router.post('/:roomId/walkthrough/step', async (req, res) => {
   const { roomId } = req.params;
-  const parsed = z.object({ step: WalkthroughStepSchema }).safeParse(req.body);
+  const parsed = z.object({
+    step: WalkthroughStepSchema,
+    question: z.string().optional(),
+  }).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Valid walkthrough step required' } });
   }
@@ -387,7 +387,7 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
     return res.status(403).json({ ok: false, error: { code: 'ENDED', message: 'Meeting has ended' } });
   }
 
-  const { agent, source, features } = getMeetingContext(meeting);
+  const { agent, source } = getMeetingContext(meeting);
   const knowledgeText = source?.text ?? '';
   const productUrl = source?.origin ?? null;
   const { step } = parsed.data;
@@ -424,23 +424,20 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
   if (step.tool === 'navigateToPage') {
     actionOk = !!result.ok && !!livePage?.url;
   }
-
-  const pages = agent ? listKbPages(agent.id) : [];
-  let reply = '';
-  let demoMode = false;
   if (!result.ok) {
     logEvent(meeting.id, 'ACTION_FAILED', { tool: step.tool, error: result.error });
-    reply = `I couldn't open that section (${result.error ?? 'the page did not change'}). I'll continue with the next part of the tour.`;
-  } else {
-    const hint =
-      spokenPurpose(pagePurpose(livePage?.url, pages)) ||
-      spokenPurpose(step.goal) ||
-      livePage?.headings?.[0] ||
-      'Explain what this page is for';
-    const narration = await narrateWalkthroughStep(hint, actionOk, livePage, features);
-    reply = narration.reply;
-    demoMode = narration.demoMode;
   }
+
+  const pages = agent ? listKbPages(agent.id) : [];
+  const caption = await captionForPage({
+    question: parsed.data.question,
+    action: step.goal,
+    heading: livePage?.headings?.[0] || pages.find((p) => p.url.split('#')[0] === (livePage?.url || '').split('#')[0])?.title || '',
+    url: livePage?.url,
+    ok: actionOk,
+  });
+  const reply = caption.reply;
+  const demoMode = caption.demoMode;
 
   logEvent(meeting.id, 'ANSWERED', { tool: step.tool, reply, demoMode });
 
@@ -460,7 +457,10 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
 // POST /api/meetings/:roomId/ask - prospect or team asks the AI demo agent
 router.post('/:roomId/ask', async (req: any, res) => {
   const { roomId } = req.params;
-  const body = z.object({ question: z.string().min(1) }).safeParse(req.body);
+  const body = z.object({
+    question: z.string().min(1),
+    prior: z.string().optional(),
+  }).safeParse(req.body);
   if (!body.success) {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Question is required' } });
   }
@@ -474,7 +474,8 @@ router.post('/:roomId/ask', async (req: any, res) => {
   }
 
   const question = body.data.question.trim();
-  logEvent(meeting.id, 'QUESTION_ASKED', { question });
+  const prior = (body.data.prior || '').trim();
+  if (!prior) logEvent(meeting.id, 'QUESTION_ASKED', { question });
 
   const { agent, source, features } = getMeetingContext(meeting);
   const knowledgeText = source?.text ?? '';
@@ -485,7 +486,7 @@ router.post('/:roomId/ask', async (req: any, res) => {
   if (productUrl) await startLiveRoom(roomId, productUrl, agent?.id);
   if (agent) await loginIfFormVisible(roomId, agent.id);
 
-  if (isOutOfScope(question)) {
+  if (!prior && isOutOfScope(question)) {
     logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
     const handoffRes = await sendHandoffInvites(meeting, question);
     return res.json({
@@ -501,126 +502,110 @@ router.post('/:roomId/ask', async (req: any, res) => {
     });
   }
 
-  if (isPaymentText(question)) {
+  if (!prior && isPaymentText(question)) {
     const reply = 'Checkout and payment stay outside this demo. I can show the product and the cart, and a teammate can cover payment.';
     logEvent(meeting.id, 'ANSWERED', { tool: 'say', reply, demoMode: false });
     return res.json({ ok: true, data: { tool: 'say', args: {}, reply, demoMode: false } });
   }
 
-  const flow = matchWorkflow(question, workflows);
-  const show = matchShowPage(question, pages);
+  const flow = !prior ? matchWorkflow(question, workflows) : null;
+  const show = !prior ? matchShowPage(question, pages) : null;
+  const allowedTools = new Set(['navigateToPage', 'clickElement', 'scrollPage', 'typeIntoField']);
 
   if (flow) {
-    const done: string[] = [];
-    let heading = '';
-    for (const step of flow.steps.slice(0, 8)) {
-      if (isPaymentText(`${step.goal} ${JSON.stringify(step.args || {})}`)) {
-        done.push('Skipped checkout and payment');
-        break;
-      }
-      if (agent) await loginIfFormVisible(roomId, agent.id);
-      const result = await executeBrowserTool(roomId, meeting.id, step, productUrl, agent?.id);
-      const livePage = await getLivePageContext(roomId, productUrl, agent?.id);
-      heading = livePage?.headings?.[0] || heading;
-      if (!result.ok) {
-        done.push(`Could not ${step.goal.charAt(0).toLowerCase()}${step.goal.slice(1)}`);
-        break;
-      }
-      done.push(step.goal);
-    }
-    const reply = spoken(await explainWhatHappened(question, done, heading), agent?.id);
-    logEvent(meeting.id, 'ANSWERED', { tool: 'workflow', reply, demoMode: false });
-    return res.json({ ok: true, data: { tool: 'say', args: {}, reply, demoMode: false } });
+    const steps = flow.steps
+      .filter((step) => allowedTools.has(step.tool) && !isPaymentText(`${step.goal} ${JSON.stringify(step.args || {})}`))
+      .slice(0, 8)
+      .map((step) => ({ goal: step.goal || 'Show this page', tool: step.tool, args: step.args || {} }));
+    return res.json({ ok: true, data: { steps, demoMode: false } });
   }
 
   if (show) {
-    const result = await executeBrowserTool(
-      roomId,
-      meeting.id,
-      { tool: 'navigateToPage', args: { url: show.url } },
-      productUrl,
-      agent?.id
-    );
-    const reply = spoken(
-      result.ok
-        ? await explainWhatHappened(question, [`Opened ${show.title || 'the page'}`], show.title || '')
-        : `I could not open ${show.title}.`,
-      agent?.id
-    );
-    logEvent(meeting.id, result.ok ? 'ANSWERED' : 'ACTION_FAILED', { tool: 'navigateToPage', reply });
-    return res.json({ ok: true, data: { tool: 'navigateToPage', args: { url: show.url }, reply, demoMode: false } });
+    return res.json({
+      ok: true,
+      data: {
+        steps: [{ goal: `Open ${show.title || 'this page'}`, tool: 'navigateToPage', args: { url: show.url } }],
+        demoMode: false,
+      },
+    });
   }
 
-  const notes: string[] = [];
+  if (agent) await loginIfFormVisible(roomId, agent.id);
+  const livePage = await getLivePageContext(roomId, productUrl, agent?.id);
+  let action: { tool: string; args?: Record<string, any>; reply?: string };
   let demoMode = false;
-  let lastTool = 'say';
-  for (let i = 0; i < 8; i++) {
-    if (agent) await loginIfFormVisible(roomId, agent.id);
-    const livePage = await getLivePageContext(roomId, productUrl, agent?.id);
-    let action: { tool: string; args?: Record<string, any>; reply?: string };
-    if (isLanguageModelAvailable()) {
-      try {
-        const raw = await completeJson(buildActPrompt(question, pages, workflows, livePage, notes.join(' ')));
-        const parsed = ActionSchema.safeParse(raw);
-        if (!parsed.success) throw new Error('Invalid action');
-        action = parsed.data;
-        if (action.tool === 'say') {
-          const task = nextTaskAction(question, livePage, pages);
-          if (task && !notes.some((n) => n.includes(String(task.args?.selector || task.args?.url || '')))) action = task;
-        }
-      } catch {
-        demoMode = true;
-        action = nextTaskAction(question, livePage, pages) || demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
+  if (isLanguageModelAvailable()) {
+    try {
+      const raw = await completeJson(buildActPrompt(question, pages, workflows, livePage, prior));
+      const parsed = ActionSchema.safeParse(raw);
+      if (!parsed.success) throw new Error('Invalid action');
+      action = parsed.data;
+      if (action.tool === 'say') {
+        const task = nextTaskAction(question, livePage, pages);
+        if (task && !prior.includes(String(task.args?.selector || task.args?.url || '___'))) action = task;
       }
-    } else {
+    } catch {
       demoMode = true;
       action = nextTaskAction(question, livePage, pages) || demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
     }
-
-    if (action.tool === 'handoff') {
-      logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
-      const handoffRes = await sendHandoffInvites(meeting, question);
-      return res.json({
-        ok: true,
-        data: {
-          tool: 'handoff',
-          args: {},
-          reply: spoken(action.reply || 'Let me bring in a teammate.', agent?.id),
-          handoff: true,
-          assignedOwner: handoffRes.assignedOwner,
-          demoMode,
-        },
-      });
-    }
-
-    if (action.tool === 'say') {
-      if (action.reply) notes.push(action.reply);
-      lastTool = 'say';
-      break;
-    }
-
-    if (isPaymentText(JSON.stringify(action.args || {}))) {
-      notes.push('I am not opening checkout or payment.');
-      break;
-    }
-
-    const result = await executeBrowserTool(roomId, meeting.id, action, productUrl, agent?.id);
-    lastTool = action.tool;
-    const landed = await getLivePageContext(roomId, productUrl, agent?.id);
-    const purpose = spokenPurpose(pagePurpose(landed?.url, pages));
-    if (!result.ok) {
-      notes.push(action.reply || 'I could not complete that step.');
-      break;
-    }
-    const line = purpose || (landed?.headings?.[0] ? `Showing ${landed.headings[0]}.` : '');
-    if (line && notes[notes.length - 1] !== line) notes.push(line);
-    else if (!line && action.reply && !/is where you can use/i.test(action.reply)) notes.push(action.reply);
-    if (landed?.url && landed.url === livePage?.url && action.tool === 'clickElement') break;
+  } else {
+    demoMode = true;
+    action = nextTaskAction(question, livePage, pages) || demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
   }
 
-  const reply = spoken(notes.filter(Boolean).join(' ') || 'Here is what I can show on this product.', agent?.id);
-  logEvent(meeting.id, 'ANSWERED', { tool: lastTool, reply, demoMode });
-  res.json({ ok: true, data: { tool: lastTool, args: {}, reply, demoMode } });
+  if (action.tool === 'handoff') {
+    logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
+    const handoffRes = await sendHandoffInvites(meeting, question);
+    return res.json({
+      ok: true,
+      data: {
+        tool: 'handoff',
+        args: {},
+        reply: spoken(action.reply || 'Let me bring in a teammate.', agent?.id),
+        handoff: true,
+        continue: false,
+        assignedOwner: handoffRes.assignedOwner,
+        demoMode,
+      },
+    });
+  }
+
+  if (action.tool === 'say') {
+    const reply = spoken(action.reply || 'Here is what I can show on this product.', agent?.id);
+    logEvent(meeting.id, 'ANSWERED', { tool: 'say', reply, demoMode });
+    return res.json({ ok: true, data: { tool: 'say', reply, continue: false, demoMode } });
+  }
+
+  if (isPaymentText(JSON.stringify(action.args || {}))) {
+    const reply = 'I am not opening checkout or payment.';
+    logEvent(meeting.id, 'ANSWERED', { tool: 'say', reply, demoMode });
+    return res.json({ ok: true, data: { tool: 'say', reply, continue: false, demoMode } });
+  }
+
+  const result = await executeBrowserTool(roomId, meeting.id, action, productUrl, agent?.id);
+  const landed = await getLivePageContext(roomId, productUrl, agent?.id);
+  const caption = await captionForPage({
+    question,
+    action: action.reply || action.tool,
+    heading: landed?.headings?.[0] || '',
+    url: landed?.url,
+    ok: !!result.ok,
+  });
+  const reply = spoken(caption.reply, agent?.id);
+  const nextPrior = [prior, `${action.tool} ${landed?.headings?.[0] || landed?.url || ''}`.trim()].filter(Boolean).join('; ').slice(0, 800);
+  const stalled = !!landed?.url && landed.url === livePage?.url && action.tool === 'clickElement';
+  const continueAct = !!result.ok && !stalled && nextPrior.split(';').length < 8;
+  logEvent(meeting.id, result.ok ? 'ANSWERED' : 'ACTION_FAILED', { tool: action.tool, reply, error: result.ok ? undefined : result.error });
+  res.json({
+    ok: true,
+    data: {
+      tool: action.tool,
+      reply,
+      continue: continueAct,
+      prior: nextPrior,
+      demoMode: demoMode || caption.demoMode,
+    },
+  });
 });
 
 // POST /api/meetings/:roomId/handoff - SALES/ADMIN triggers teammate handoff

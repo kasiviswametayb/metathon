@@ -123,7 +123,7 @@ export const ActionSchema = z.object({
 
 export const WalkthroughStepSchema = z.object({
   goal: z.string().min(1),
-  tool: z.enum(['navigateToPage', 'clickElement', 'scrollPage']),
+  tool: z.enum(['navigateToPage', 'clickElement', 'scrollPage', 'typeIntoField']),
   args: z.record(z.string(), z.any()).default({}),
 });
 

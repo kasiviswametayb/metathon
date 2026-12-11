@@ -628,29 +628,47 @@ export function spokenPurpose(purpose?: string | null): string | null {
   return text;
 }
 
-export async function explainWhatHappened(question: string, actions: string[], heading: string): Promise<string> {
-  const done = actions.filter(Boolean);
-  const fallback = done.length
-    ? `${done.join('. ')}.${heading ? ` This is ${heading}.` : ''}`
-    : heading
-      ? `This is ${heading}.`
-      : 'I showed that part of the product.';
-  if (!isLanguageModelAvailable() || done.length === 0) return fallback;
+export async function captionForPage(opts: {
+  question?: string | null;
+  action: string;
+  heading?: string | null;
+  url?: string | null;
+  ok: boolean;
+}): Promise<{ reply: string; demoMode: boolean }> {
+  const heading = (opts.heading || '').replace(/\s+/g, ' ').trim();
+  const action = opts.action.trim();
+  const url = opts.url || '';
+  if (!opts.ok) {
+    return { reply: "I couldn't open that part. I'll move on.", demoMode: true };
+  }
+  const onCart = /tab=cart|\/cart/i.test(url) || /\bcart\b/i.test(heading);
+  const onProduct = /[?&]product=/i.test(url);
+  const fallback = onCart
+    ? 'This is the cart. The item you added is listed here.'
+    : onProduct
+      ? `This is ${heading || 'the product'}. I'm adding it to the cart.`
+      : heading
+        ? `This is ${heading}.`
+        : action || 'Here is the next part of the product.';
+
+  if (!isLanguageModelAvailable()) return { reply: fallback, demoMode: true };
   try {
     const res = await completeJson(`
-You just performed a live product demo. Answer the prospect in 1 or 2 sentences.
-Question: ${question}
-What you did: ${done.join('; ')}
-Page heading now: ${heading || 'unknown'}
-Do not list menus, buttons, prices, or read the screen. Do not say "is where you can use".
+The viewer is looking at this page right now. Write 1 or 2 present-tense sentences about only this page.
+Question: ${opts.question?.trim() || 'Walk through this part of the product.'}
+Action just taken: ${action || 'opened the page'}
+Heading on screen: ${heading || 'unknown'}
+If this is a product, name it and say you are showing it or adding it to the cart.
+If this is the cart, say the cart is showing the item.
+Do not mention earlier pages. Do not list menus, buttons, or prices. Do not say "is where you can use".
 Return JSON only: {"reply":"..."}
 `);
     const reply = typeof res?.reply === 'string' ? res.reply.trim() : '';
-    if (reply && !/is where you can use/i.test(reply)) return reply;
+    if (reply && !/is where you can use/i.test(reply)) return { reply, demoMode: false };
   } catch {
-    // The plain sentence is enough.
+    // The short line still matches the page.
   }
-  return fallback;
+  return { reply: fallback, demoMode: true };
 }
 
 export function scrubSecret(reply: string, secret?: string | null): string {
