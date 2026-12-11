@@ -9,13 +9,16 @@ import { validateProductUrlAsync, WalkthroughStepSchema, ActionSchema } from '..
 import { completeJson, isLanguageModelAvailable } from '../lib/gemini.ts';
 import {
   buildActPrompt,
+  allowsShopEaseCheckout,
   captionForPage,
   demoFallbackAnswer,
   isOutOfScope,
   isPaymentText,
+  isShopEaseHost,
   matchShowPage,
   matchWorkflow,
   nextTaskAction,
+  shopEasePlaybook,
   parseNavigationMap,
   planWalkthrough,
   scrubSecret,
@@ -263,6 +266,19 @@ router.get('/:roomId', (req: any, res) => {
   });
 });
 
+function roleFromShopEaseUrl(url?: string | null): string {
+  if (!url || !isShopEaseHost(url)) return '';
+  if (url.includes('/admin')) return 'admin';
+  if (url.includes('tab=cart')) return 'cart';
+  if (url.includes('product=')) return 'product';
+  if (url.includes('tab=catalog')) return 'catalog';
+  return '';
+}
+
+function shopEaseClickAllowed(selector: string, productUrl: string | null): boolean {
+  return isShopEaseHost(productUrl) && /place order|cash|\bcod\b/i.test(selector);
+}
+
 async function executeBrowserTool(
   roomId: string,
   meetingId: string,
@@ -287,8 +303,19 @@ async function executeBrowserTool(
   }
   if (act.tool === 'clickElement') {
     const selector = String(act.args?.selector || act.args?.text || '');
-    if (isPaymentText(selector)) return { ok: false, error: 'Payment controls are skipped' };
-    const r = await clickElement(roomId, selector, productUrl, agentId);
+    if (isPaymentText(selector) && !shopEaseClickAllowed(selector, productUrl)) {
+      return { ok: false, error: 'Payment controls are skipped' };
+    }
+    let r = await clickElement(roomId, selector, productUrl, agentId);
+    if (!r.ok && isShopEaseHost(productUrl) && /create product/i.test(selector)) {
+      r = await clickElement(roomId, 'Add Product', productUrl, agentId);
+    }
+    if (!r.ok && isShopEaseHost(productUrl) && /^add /i.test(selector)) {
+      r = await clickElement(roomId, 'Add to bag', productUrl, agentId);
+    }
+    if (!r.ok && isShopEaseHost(productUrl) && /cash/i.test(selector)) {
+      r = await clickElement(roomId, 'COD', productUrl, agentId);
+    }
     if (r.ok) {
       logEvent(meetingId, 'ACTION_DONE', { tool: 'clickElement', target: selector, url: (r as any).url });
       await refreshScreenshotNow(roomId);
@@ -374,6 +401,7 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
   const parsed = z.object({
     step: WalkthroughStepSchema,
     question: z.string().optional(),
+    alreadySaid: z.array(z.string().max(300)).max(12).optional(),
   }).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Valid walkthrough step required' } });
@@ -399,7 +427,7 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
   let result = await executeBrowserTool(roomId, meeting.id, step, productUrl, agent?.id);
 
   // If clickElement failed, recover via matching URL in Navigation Map
-  if (!result.ok && step.tool === 'clickElement') {
+  if (!result.ok && step.tool === 'clickElement' && !step.role) {
     const targetWords = String(step.args?.selector || step.goal)
       .toLowerCase()
       .split(/\W+/)
@@ -428,12 +456,12 @@ router.post('/:roomId/walkthrough/step', async (req, res) => {
     logEvent(meeting.id, 'ACTION_FAILED', { tool: step.tool, error: result.error });
   }
 
-  const pages = agent ? listKbPages(agent.id) : [];
   const caption = await captionForPage({
     question: parsed.data.question,
     action: step.goal,
-    heading: livePage?.headings?.[0] || pages.find((p) => p.url.split('#')[0] === (livePage?.url || '').split('#')[0])?.title || '',
-    url: livePage?.url,
+    role: step.role,
+    alreadySaid: parsed.data.alreadySaid,
+    narrate: step.narrate,
     ok: actionOk,
   });
   const reply = caption.reply;
@@ -486,6 +514,16 @@ router.post('/:roomId/ask', async (req: any, res) => {
   if (productUrl) await startLiveRoom(roomId, productUrl, agent?.id);
   if (agent) await loginIfFormVisible(roomId, agent.id);
 
+  const playbook = !prior ? shopEasePlaybook(question, productUrl) : null;
+  if (playbook?.say) {
+    const reply = spoken(playbook.say, agent?.id);
+    logEvent(meeting.id, 'ANSWERED', { tool: 'say', reply, demoMode: false });
+    return res.json({ ok: true, data: { tool: 'say', reply, continue: false, demoMode: false } });
+  }
+  if (playbook?.steps?.length) {
+    return res.json({ ok: true, data: { steps: playbook.steps, demoMode: false } });
+  }
+
   if (!prior && isOutOfScope(question)) {
     logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
     const handoffRes = await sendHandoffInvites(meeting, question);
@@ -502,7 +540,7 @@ router.post('/:roomId/ask', async (req: any, res) => {
     });
   }
 
-  if (!prior && isPaymentText(question)) {
+  if (!prior && isPaymentText(question) && !(isShopEaseHost(productUrl) && allowsShopEaseCheckout(question))) {
     const reply = 'Checkout and payment stay outside this demo. I can show the product and the cart, and a teammate can cover payment.';
     logEvent(meeting.id, 'ANSWERED', { tool: 'say', reply, demoMode: false });
     return res.json({ ok: true, data: { tool: 'say', args: {}, reply, demoMode: false } });
@@ -587,8 +625,8 @@ router.post('/:roomId/ask', async (req: any, res) => {
   const caption = await captionForPage({
     question,
     action: action.reply || action.tool,
-    heading: landed?.headings?.[0] || '',
-    url: landed?.url,
+    role: roleFromShopEaseUrl(landed?.url),
+    alreadySaid: prior ? prior.split(';').map((part) => part.trim()).filter(Boolean) : [],
     ok: !!result.ok,
   });
   const reply = spoken(caption.reply, agent?.id);

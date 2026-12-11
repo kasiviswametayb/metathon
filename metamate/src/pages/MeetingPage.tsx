@@ -42,7 +42,16 @@ export default function MeetingPage() {
   const recognitionRef = useRef<any>(null);
   const autoStartedRef = useRef(false);
   const tourCancelledRef = useRef(false);
+  const saidRef = useRef<string[]>([]);
   const pendingShot = useRef<{ id: number; resolve: () => void } | null>(null);
+
+  function sameLine(a: string, b: string) {
+    const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const left = norm(a);
+    const right = norm(b);
+    if (!left || !right) return false;
+    return left === right || left.includes(right) || right.includes(left);
+  }
 
   const isTeam = !!user;
   const canControl = user?.role === 'ADMIN' || user?.role === 'SALES';
@@ -165,6 +174,7 @@ export default function MeetingPage() {
   function stopGuidedWalkthrough() {
     tourCancelledRef.current = true;
     setTourRunning(false);
+    saidRef.current = [];
     setCaption('');
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -175,8 +185,11 @@ export default function MeetingPage() {
   async function playLine(text: string, tool?: string) {
     const line = text.trim();
     if (!line || tourCancelledRef.current) return;
+    if (saidRef.current.some((prev) => sameLine(line, prev)) || sameLine(line, caption)) return;
     await waitForScreenshot();
     if (tourCancelledRef.current) return;
+    if (saidRef.current.some((prev) => sameLine(line, prev))) return;
+    saidRef.current = [...saidRef.current, line].slice(-8);
     setCaption(line);
     setMessages((prev) => [
       ...prev,
@@ -216,7 +229,10 @@ export default function MeetingPage() {
         if (tourCancelledRef.current) break;
         setTourProgress({ current: i + 1, total: steps.length });
         setAsking(true);
-        const res = await api.post(`/meetings/${roomId}/walkthrough/step`, { step: steps[i] });
+        const res = await api.post(`/meetings/${roomId}/walkthrough/step`, {
+          step: steps[i],
+          alreadySaid: saidRef.current,
+        });
         setAsking(false);
         if (tourCancelledRef.current) break;
 
@@ -271,6 +287,8 @@ export default function MeetingPage() {
     if (!q || !roomId || asking) return;
     if (tourRunning) stopGuidedWalkthrough();
     tourCancelledRef.current = false;
+    saidRef.current = [];
+    setCaption('');
     if (!overrideText) setQuestion('');
 
     if (!silentPrompt) {
@@ -288,10 +306,14 @@ export default function MeetingPage() {
       if (steps.length > 0) {
         for (let i = 0; i < steps.length; i++) {
           if (tourCancelledRef.current) break;
-          const stepRes = await api.post(`/meetings/${roomId}/walkthrough/step`, { step: steps[i], question: q });
+          const stepRes = await api.post(`/meetings/${roomId}/walkthrough/step`, {
+            step: steps[i],
+            question: q,
+            alreadySaid: saidRef.current,
+          });
           const stepData = stepRes.data?.data;
           if (stepData?.demoMode) setDemoMode(true);
-          if (stepData?.reply) await playLine(stepData.reply, stepData.tool);
+          if (steps[i]?.narrate !== false && stepData?.reply) await playLine(stepData.reply, stepData.tool);
         }
         return;
       }

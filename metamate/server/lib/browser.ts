@@ -41,6 +41,17 @@ const sessions = new Map<string, MeetingBrowserSession>();
 const openingLocks = new Map<string, Promise<{ ok: boolean; error?: string }>>();
 const agentCredentials = new Map<string, DemoCredentials>();
 
+const SHOPEASE_HOST = 'shopease-three-self.vercel.app';
+
+export function ensureShopEaseAdminCredentials(agentId?: string | null) {
+  if (!agentId || getAgentDemoCredentials(agentId)) return;
+  setAgentDemoCredentials(agentId, {
+    loginUrl: 'https://shopease-three-self.vercel.app/admin',
+    username: 'admin@shopease.com',
+    password: 'shopease123',
+  });
+}
+
 export function setAgentDemoCredentials(agentId: string, creds?: Partial<DemoCredentials> | null) {
   if (!creds || !creds.username?.trim() || !creds.password) return;
   agentCredentials.set(agentId, {
@@ -429,6 +440,9 @@ export async function navigateToPage(roomId: string, url: string, productHost?: 
   }
 
   try {
+    if (check.host === SHOPEASE_HOST && /\/admin\b/.test(url)) {
+      ensureShopEaseAdminCredentials(agentId ?? existing?.agentId);
+    }
     if (!existing) {
       const init = await ensureMeetingPage(roomId, url, agentId);
       if (!init.ok) return init;
@@ -523,6 +537,9 @@ export async function scrollPage(roomId: string, direction = 'down', amount = 50
   try {
     const delta = direction === 'up' ? -Math.abs(amount) : Math.abs(amount);
     await session.page.mouse.wheel(0, delta);
+    await session.page.evaluate((dy) => {
+      (globalThis as unknown as { scrollBy: (x: number, y: number) => void }).scrollBy(0, dy);
+    }, delta);
     await session.page.waitForTimeout(350);
     return { ok: true, direction, amount: Math.abs(amount), url: session.page.url() };
   } catch (e: any) {
@@ -625,7 +642,9 @@ export async function typeIntoField(
 
   try {
     for (const loc of candidates) {
-      if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
+      if ((await loc.count().catch(() => 0)) === 0) continue;
+      await loc.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+      if (await loc.isVisible().catch(() => false)) {
         await loc.fill(text, { timeout: 4000 });
         return { ok: true, label: target, url: page.url() };
       }
