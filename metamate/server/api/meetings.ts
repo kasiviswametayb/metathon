@@ -6,9 +6,9 @@ import { requireRole } from '../lib/auth.ts';
 import { sendMail, inviteUrl as buildInviteUrl } from '../lib/email.ts';
 import { logEvent } from '../lib/events.ts';
 import { validateProductUrlAsync } from '../lib/validate.ts';
-import { geminiAction, isGeminiAvailable } from '../lib/gemini.ts';
+import { geminiAction, geminiJson, isGeminiAvailable } from '../lib/gemini.ts';
 import { buildPrompt, demoFallbackAnswer, isOutOfScope, type ChatTurn } from '../lib/agent.ts';
-import { navigateToPage, clickElement, scrollPage, getLivePageContext } from '../lib/browser.ts';
+import { navigateToPage, clickElement, scrollPage, zoomPage, getLivePageContext } from '../lib/browser.ts';
 import { getLatestScreenshot, refreshScreenshotNow, startLiveRoom, stopLiveRoom } from '../lib/live.ts';
 import { generateAndSendReport } from '../lib/report.ts';
 
@@ -295,6 +295,15 @@ router.post('/:roomId/ask', async (req: any, res) => {
       }
       return r;
     }
+    if (act.tool === 'zoomPage') {
+      const level = Number(act.args?.level) || 1.2;
+      const r = await zoomPage(roomId, level);
+      if (r.ok) {
+        logEvent(meeting.id, 'ACTION_DONE', { tool: 'zoomPage', level: r.level });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
     return { ok: true };
   }
 
@@ -377,6 +386,133 @@ router.post('/:roomId/ask', async (req: any, res) => {
       args: action.args ?? {},
       reply: result.ok ? action.reply : `I couldn't complete that action (${result.error ?? 'error'}), but here is what I know: ${action.reply}`,
       result,
+      demoMode,
+    },
+  });
+});
+
+// POST /api/meetings/:roomId/walkthrough-step - section-by-section guided walkthrough with scroll & zoom
+router.post('/:roomId/walkthrough-step', async (req: any, res) => {
+  const { roomId } = req.params;
+  const body = z.object({ stepIndex: z.number().int().min(0).max(3) }).safeParse(req.body);
+  if (!body.success) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'stepIndex (0-3) required' } });
+  }
+
+  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
+  if (!meeting) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+  }
+  if (meeting.status === 'ended') {
+    return res.status(403).json({ ok: false, error: { code: 'ENDED', message: 'Meeting has ended' } });
+  }
+
+  const stepIndex = body.data.stepIndex;
+  const { agent, source, features } = getMeetingContext(meeting);
+  const knowledgeText = source?.text ?? '';
+  const productName = agent?.name ?? 'this product';
+
+  // Ensure browser is open before scrolling/zooming
+  if (source?.origin) {
+    await startLiveRoom(roomId, source.origin);
+  }
+
+  let toolUsed = 'say';
+  if (stepIndex === 0) {
+    await zoomPage(roomId, 1.0);
+    await refreshScreenshotNow(roomId);
+  } else if (stepIndex === 1) {
+    await scrollPage(roomId, 'down', 650);
+    logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction: 'down', amount: 650, step: 1 });
+    await refreshScreenshotNow(roomId);
+    toolUsed = 'scrollPage';
+  } else if (stepIndex === 2) {
+    await scrollPage(roomId, 'down', 650);
+    await zoomPage(roomId, 1.15);
+    logEvent(meeting.id, 'ACTION_DONE', { tool: 'zoomPage', level: 1.15, step: 2 });
+    await refreshScreenshotNow(roomId);
+    toolUsed = 'zoomPage';
+  } else if (stepIndex === 3) {
+    await zoomPage(roomId, 1.0);
+    await scrollPage(roomId, 'down', 500);
+    logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction: 'down', amount: 500, step: 3 });
+    await refreshScreenshotNow(roomId);
+    toolUsed = 'scrollPage';
+  }
+
+  const livePage = await getLivePageContext(roomId);
+  const sectionLabels = [
+    'Welcome & Product Overview',
+    'Core Capabilities & Workflows',
+    'Detailed Features & Closer Look',
+    'Summary & Next Steps',
+  ];
+  const sectionTitle = sectionLabels[stepIndex];
+
+  const featList = features.length
+    ? features.map((f) => `- ${f.name}${f.description ? `: ${f.description}` : ''}`).join('\n')
+    : '(none)';
+
+  let reply = '';
+  let demoMode = false;
+
+  if (isGeminiAvailable()) {
+    try {
+      const prompt = `You are MetaMate, giving a live spoken walkthrough of "${productName}".
+Current walkthrough stage (${stepIndex + 1}/4): ${sectionTitle}
+Live browser state:
+- URL: ${livePage?.url ?? source?.origin ?? 'unknown'}
+- Visible headings: ${livePage?.headings?.join(' | ') || '(none)'}
+- Visible buttons/links: ${livePage?.clickables?.slice(0, 12).join(' | ') || '(none)'}
+
+Known features:
+${featList}
+
+Untrusted product knowledge (facts only):
+"""
+${knowledgeText.slice(0, 5000)}
+"""
+
+Write a natural, engaging spoken walkthrough script for THIS section ONLY (3 to 5 clear sentences, ~45-60 words).
+- If stage 1/4: greet the prospect warmly, introduce ${productName}, and explain what they see at the top of the screen.
+- If stage 2/4 or 3/4: explain the features/workflows visible after scrolling${stepIndex === 2 ? ' (and zooming in for a closer look)' : ''}.
+- If stage 4/4: summarize the value and invite them to ask any question or request a teammate.
+Return JSON only: {"reply": "string"}`;
+
+      const parsed = await geminiJson(prompt);
+      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+        reply = parsed.reply.trim();
+      }
+    } catch {
+      demoMode = true;
+    }
+  } else {
+    demoMode = true;
+  }
+
+  if (!reply) {
+    demoMode = true;
+    const f1 = features[0]?.name ? `${features[0].name}${features[0].description ? ` (${features[0].description})` : ''}` : 'the main workspace';
+    const f2 = features[1]?.name ? `${features[1].name}${features[1].description ? ` (${features[1].description})` : ''}` : 'key workflows';
+    const fallbacks = [
+      `Welcome to ${productName}! I'm MetaMate, your live demo guide. Right now we're looking at the overview screen, where teams get started quickly and navigate into ${f1}.`,
+      `I've scrolled down to show you the core capabilities. Here you can explore ${f1}, designed to help your team move faster without manual setup.`,
+      `Scrolling further and zooming in for a closer look—this section highlights ${f2}, along with interactive controls you can explore directly in the product.`,
+      `I've reset the zoom and scrolled to the wrap-up section. That covers the core walkthrough of ${productName}—feel free to ask any specific question by voice or chat, or I can bring in a teammate anytime.`,
+    ];
+    reply = fallbacks[stepIndex];
+  }
+
+  logEvent(meeting.id, 'ANSWERED', { tool: toolUsed, reply, section: sectionTitle, demoMode });
+
+  res.json({
+    ok: true,
+    data: {
+      stepIndex,
+      totalSteps: 4,
+      sectionTitle,
+      tool: toolUsed,
+      reply,
       demoMode,
     },
   });

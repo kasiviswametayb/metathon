@@ -15,7 +15,7 @@ const openingLocks = new Map<string, Promise<{ ok: boolean; error?: string }>>()
 async function getBrowser(): Promise<Browser> {
   if (!sharedBrowser || !sharedBrowser.isConnected()) {
     sharedContext = null;
-    const headless = process.env.PLAYWRIGHT_HEADLESS === 'true';
+    const headless = process.env.PLAYWRIGHT_HEADLESS !== 'false';
     sharedBrowser = await chromium.launch({ headless });
     sharedBrowser.on('disconnected', () => {
       sharedBrowser = null;
@@ -229,6 +229,20 @@ export async function scrollPage(roomId: string, direction = 'down', amount = 50
     return { ok: true, direction, amount: Math.abs(amount) };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? 'Scroll failed' };
+  }
+}
+
+export async function zoomPage(roomId: string, level = 1.2) {
+  const session = sessions.get(roomId);
+  if (!session) return { ok: false, error: 'No active product browser session' };
+
+  const clamped = Math.min(1.6, Math.max(0.8, Number(level) || 1.0));
+  try {
+    await session.page.addStyleTag({ content: `html { zoom: ${clamped}; }` });
+    await session.page.waitForTimeout(200);
+    return { ok: true, level: clamped };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Zoom failed' };
   }
 }
 
