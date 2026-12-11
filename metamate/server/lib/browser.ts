@@ -8,13 +8,33 @@ interface MeetingBrowserSession {
 }
 
 let sharedBrowser: Browser | null = null;
+let sharedContext: BrowserContext | null = null;
 const sessions = new Map<string, MeetingBrowserSession>();
+const openingLocks = new Map<string, Promise<{ ok: boolean; error?: string }>>();
 
 async function getBrowser(): Promise<Browser> {
   if (!sharedBrowser || !sharedBrowser.isConnected()) {
-    sharedBrowser = await chromium.launch({ headless: false });
+    sharedContext = null;
+    const headless = process.env.PLAYWRIGHT_HEADLESS === 'true';
+    sharedBrowser = await chromium.launch({ headless });
+    sharedBrowser.on('disconnected', () => {
+      sharedBrowser = null;
+      sharedContext = null;
+      sessions.clear();
+    });
   }
   return sharedBrowser;
+}
+
+async function getSharedContext(): Promise<BrowserContext> {
+  const browser = await getBrowser();
+  if (!sharedContext) {
+    sharedContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false });
+    sharedContext.on('close', () => {
+      sharedContext = null;
+    });
+  }
+  return sharedContext;
 }
 
 export async function scrapeProductUrl(url: string): Promise<{
@@ -102,26 +122,35 @@ export async function scrapeProductUrl(url: string): Promise<{
 
 export async function ensureMeetingPage(roomId: string, url: string): Promise<{ ok: boolean; error?: string }> {
   if (sessions.has(roomId)) return { ok: true };
-  const check = await validateProductUrlAsync(url);
-  if (!check.ok) return { ok: false, error: check.error };
+  const pending = openingLocks.get(roomId);
+  if (pending) return pending;
 
-  try {
-    const browser = await getBrowser();
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false });
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const task = (async (): Promise<{ ok: boolean; error?: string }> => {
+    const check = await validateProductUrlAsync(url);
+    if (!check.ok) return { ok: false, error: check.error };
 
-    const actualUrl = page.url();
-    if (!isAllowedHost(actualUrl, check.host)) {
-      await context.close().catch(() => {});
-      return { ok: false, error: 'Redirected outside allowed product domain' };
+    try {
+      const context = await getSharedContext();
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+
+      const actualUrl = page.url();
+      if (!isAllowedHost(actualUrl, check.host)) {
+        await page.close().catch(() => {});
+        return { ok: false, error: 'Redirected outside allowed product domain' };
+      }
+
+      sessions.set(roomId, { context, page, productHost: check.host });
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? 'Failed to open product URL' };
+    } finally {
+      openingLocks.delete(roomId);
     }
+  })();
 
-    sessions.set(roomId, { context, page, productHost: check.host });
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message ?? 'Failed to open product URL' };
-  }
+  openingLocks.set(roomId, task);
+  return task;
 }
 
 export async function navigateToPage(roomId: string, url: string, productHost?: string) {
@@ -245,6 +274,6 @@ export async function closeMeetingBrowser(roomId: string) {
   const session = sessions.get(roomId);
   if (session) {
     sessions.delete(roomId);
-    await session.context.close().catch(() => {});
+    await session.page.close().catch(() => {});
   }
 }
