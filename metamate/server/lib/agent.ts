@@ -302,6 +302,40 @@ export function demoFallbackWalkthrough(
   return steps.slice(0, 5);
 }
 
+export function shopEaseCustomerTour(): WalkthroughStep[] {
+  const origin = 'https://shopease-three-self.vercel.app';
+  return [
+    {
+      goal: 'Open the catalog',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=catalog` },
+      narrate: true,
+      role: 'catalog',
+    },
+    {
+      goal: 'Open the product',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=catalog&product=classic-cotton-hoodie` },
+      narrate: true,
+      role: 'product',
+    },
+    {
+      goal: 'Open the cart',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/?tab=cart` },
+      narrate: true,
+      role: 'cart',
+    },
+    {
+      goal: 'Show the staff area',
+      tool: 'navigateToPage',
+      args: { url: `${origin}/admin` },
+      narrate: true,
+      role: 'admin',
+    },
+  ];
+}
+
 export async function planWalkthrough(
   features: { name: string; description?: string | null }[],
   knowledgeText: string,
@@ -309,6 +343,9 @@ export async function planWalkthrough(
   livePage?: LivePageContext | null,
   pages?: StoredPage[]
 ): Promise<{ steps: WalkthroughStep[]; demoMode: boolean }> {
+  if (isShopEaseHost(productUrl)) {
+    return { steps: shopEaseCustomerTour(), demoMode: false };
+  }
   if (pages && pages.length > 0) {
     const steps = pages.slice(0, 6).map((page) => ({
       goal: spokenPurpose(page.purpose) || page.title || 'this page',
@@ -584,6 +621,14 @@ export interface ShopEasePlayStep {
   role?: string;
 }
 
+export function productDisplayName(agentName?: string | null, productName?: string | null): string {
+  const stored = productName?.trim();
+  if (stored) return stored;
+  const name = (agentName || '').trim();
+  const stripped = name.replace(/\s+demo$/i, '').trim();
+  return stripped || name || 'the product';
+}
+
 export function isShopEaseHost(url?: string | null): boolean {
   if (!url) return false;
   try {
@@ -792,9 +837,14 @@ function lineForStep(action: string, role: string): string {
   if (role === 'catalog') return 'This is the catalog, where a customer chooses a product.';
   if (role === 'admin' && /remove|delete/.test(step)) return 'The product is removed from the catalog.';
   if (role === 'admin' && /create|add the product|publish/.test(step)) return 'The new product is added to the catalog.';
-  if (role === 'admin') return 'This is the admin area for orders and stock.';
+  if (role === 'admin') return 'This is where staff see orders and inventory.';
   if (role === 'checkout') return '';
-  return '';
+  const goal = action.replace(/\s+/g, ' ').trim();
+  const sentences = goal.match(/[.!?]/g)?.length ?? 0;
+  if (goal && goal.length <= 140 && sentences <= 1 && !/₹|\$|\bprice\b|button|heading/i.test(goal)) {
+    return /[.!?]$/.test(goal) ? goal : `${goal}.`;
+  }
+  return 'This is the next part of the product.';
 }
 
 export async function captionForPage(opts: {
@@ -821,7 +871,7 @@ export async function captionForPage(opts: {
     if (role === 'admin' && /create|add the product|publish/.test(action.toLowerCase())) {
       return /added|created|published/.test(text) && /catalog|admin/.test(text) && !/\bcart\b/.test(text);
     }
-    if (role === 'admin') return /admin|orders|stock/.test(text);
+    if (role === 'admin') return /admin|orders|inventory|stock/.test(text);
     if (role === 'catalog') return /catalog/.test(text);
     if (role === 'product' && /\badd\b/i.test(action)) return /\badd/.test(text);
     if (role === 'product') return !/\badd/.test(text);

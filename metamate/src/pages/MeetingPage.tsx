@@ -68,19 +68,13 @@ export default function MeetingPage() {
       if (status === 'handoff') setHandoffActive(true);
       if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
       const restored = Array.isArray(data?.chatMessages) ? data.chatMessages : [];
-      setMessages((prev) => {
-        if (prev.length > 0) return prev;
-        const welcome: ChatMessage = {
-          id: 'welcome',
-          sender: 'agent',
-          text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Let me walk you through the product.`,
-        };
-        return restored.length > 0 ? restored : [welcome];
-      });
+      setMessages((prev) => (prev.length > 0 ? prev : restored));
 
       if (restored.length === 0 && status !== 'ended' && !autoStartedRef.current) {
         autoStartedRef.current = true;
-        void startGuidedWalkthrough();
+        const agentName = data?.agentDisplayName || data?.agent?.name || 'your guide';
+        const productName = data?.productName || 'the product';
+        void startGuidedWalkthrough(`Welcome, I'm ${agentName}. I'll walk you through ${productName}.`);
       }
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to join meeting room'));
@@ -198,7 +192,7 @@ export default function MeetingPage() {
     await speakTextAsync(line);
   }
 
-  async function startGuidedWalkthrough() {
+  async function startGuidedWalkthrough(welcome?: string) {
     if (!roomId || tourRunning) return;
     tourCancelledRef.current = false;
     setTourRunning(true);
@@ -208,6 +202,8 @@ export default function MeetingPage() {
       setAsking(true);
       const planRes = await api.post(`/meetings/${roomId}/walkthrough/plan`);
       setAsking(false);
+      if (tourCancelledRef.current) return;
+      if (welcome) await playLine(welcome);
       if (tourCancelledRef.current) return;
 
       const plan = planRes.data?.data;

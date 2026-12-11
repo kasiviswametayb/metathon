@@ -5,6 +5,7 @@ import { useAuth } from '../context/auth-context';
 
 export default function NewAgentPage() {
   const [name, setName] = useState('');
+  const [productName, setProductName] = useState('');
   const [url, setUrl] = useState('');
   const [scrapeLevel, setScrapeLevel] = useState<'quick' | 'standard' | 'deep'>('standard');
   const [showLogin, setShowLogin] = useState(false);
@@ -23,6 +24,7 @@ export default function NewAgentPage() {
     try {
       const payload: Record<string, unknown> = {
         name,
+        productName: productName.trim() || undefined,
         source: { type: 'url', origin: url },
         scrapeLevel,
       };
@@ -52,7 +54,7 @@ export default function NewAgentPage() {
         </Link>
         <h1 className="text-2xl font-bold text-slate-900 mt-2">Create Agent</h1>
         <p className="text-sm text-slate-600 mt-1">
-          Enter your product name and a public URL (`http://` or `https://`) to scrape its features.
+          Name the guide and the product, then add a public URL (`http://` or `https://`).
         </p>
       </div>
 
@@ -66,10 +68,20 @@ export default function NewAgentPage() {
           <input
             required
             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            placeholder="e.g., Acme Demo"
+            placeholder="e.g., Shop Ease Demo"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1">Product name</label>
+          <input
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="e.g., ShopEase"
+            value={productName}
+            onChange={(e) => setProductName(e.target.value)}
+          />
+          <p className="mt-1 text-xs text-slate-500">Used in the spoken welcome. Leave blank to use the agent name.</p>
         </div>
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">Website URL</label>
