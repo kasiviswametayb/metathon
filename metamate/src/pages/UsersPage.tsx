@@ -49,6 +49,16 @@ export default function UsersPage() {
     }
   }
 
+  async function toggleAvailability(u: any) {
+    const next = u.calendar_status === 'busy' ? 'available' : 'busy';
+    try {
+      const res = await api.patch(`/users/${u.id}/availability`, { calendar_status: next });
+      setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data.data : item)));
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update calendar status'));
+    }
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     try {
@@ -139,6 +149,7 @@ export default function UsersPage() {
               <th className="py-3 px-4 font-semibold">Name</th>
               <th className="py-3 px-4 font-semibold">Email</th>
               <th className="py-3 px-4 font-semibold">Role</th>
+              <th className="py-3 px-4 font-semibold">Calendar</th>
               <th className="py-3 px-4 font-semibold text-right">Action</th>
             </tr>
           </thead>
@@ -151,6 +162,19 @@ export default function UsersPage() {
                   <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-medium">
                     {u.role}
                   </span>
+                </td>
+                <td className="py-3 px-4">
+                  <button
+                    type="button"
+                    onClick={() => void toggleAvailability(u)}
+                    className={`px-2 py-0.5 rounded text-xs font-medium border ${
+                      (u as any).calendar_status === 'busy'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {(u as any).calendar_status === 'busy' ? 'Busy' : 'Available'}
+                  </button>
                 </td>
                 <td className="py-3 px-4 text-right">
                   <button

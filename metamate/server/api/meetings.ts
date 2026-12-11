@@ -64,13 +64,40 @@ async function sendHandoffInvites(meeting: any, reason: string) {
     .prepare("SELECT id FROM invitations WHERE meeting_id = ? AND status = 'accepted'")
     .get(meeting.id);
   if (alreadyAccepted) {
-    return { invites: [], alreadyAccepted: true };
+    return { invites: [], alreadyAccepted: true, assignedOwner: null };
   }
 
   // Prefer SALES users first, fall back to ADMIN if no SALES exist
-  let roster = db().prepare("SELECT id, name, email, role FROM users WHERE role = 'SALES'").all() as any[];
-  if (roster.length === 0) {
-    roster = db().prepare("SELECT id, name, email, role FROM users WHERE role IN ('SALES','ADMIN')").all() as any[];
+  let candidates = db().prepare("SELECT id, name, email, role, calendar_status FROM users WHERE role = 'SALES'").all() as any[];
+  if (candidates.length === 0) {
+    candidates = db().prepare("SELECT id, name, email, role, calendar_status FROM users WHERE role IN ('SALES','ADMIN')").all() as any[];
+  }
+
+  // Calendar & active-call availability check
+  const availableCandidates = candidates.filter((u) => {
+    if (u.calendar_status === 'busy') return false;
+    const inOtherCall = db()
+      .prepare(
+        `SELECT p.id FROM participants p
+         JOIN meetings m ON p.meeting_id = m.id
+         WHERE p.user_id = ? AND p.left_at IS NULL AND m.status IN ('live','handoff') AND m.id != ?`
+      )
+      .get(u.id, meeting.id);
+    return !inOtherCall;
+  });
+
+  const roster = availableCandidates.length > 0 ? availableCandidates : candidates;
+  const assignedOwner = availableCandidates[0] ?? roster[0] ?? null;
+
+  logEvent(meeting.id, 'CALENDAR_CHECKED', {
+    totalCandidates: candidates.length,
+    availableCount: availableCandidates.length,
+    assignedOwner: assignedOwner ? { id: assignedOwner.id, name: assignedOwner.name, status: assignedOwner.calendar_status } : null,
+  });
+
+  if (assignedOwner) {
+    db().prepare('UPDATE meetings SET owner_user_id = ? WHERE id = ?').run(assignedOwner.id, meeting.id);
+    logEvent(meeting.id, 'OWNER_ASSIGNED', { userId: assignedOwner.id, name: assignedOwner.name, role: assignedOwner.role });
   }
 
   const { request } = getMeetingContext(meeting);
@@ -84,18 +111,25 @@ async function sendHandoffInvites(meeting: any, reason: string) {
       .prepare('INSERT INTO invitations (id, meeting_id, user_id, token, status, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, meeting.id, u.id, token, 'sent', expiresAt);
 
+    const isOwner = assignedOwner && assignedOwner.id === u.id;
     await sendMail({
       to: u.email,
-      subject: `MetaMate Handoff: ${request?.prospect_name ?? 'Prospect'} needs a teammate`,
-      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\n\nAccept the invite (valid 10 minutes): ${buildInviteUrl(token)}`,
+      subject: `MetaMate ${isOwner ? 'Booking Assigned' : 'Handoff'}: ${request?.prospect_name ?? 'Prospect'} needs a teammate`,
+      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\nCalendar status: ${u.calendar_status ?? 'available'}${isOwner ? ' (Assigned Owner)' : ''}\n\nAccept & join (valid 10 minutes): ${buildInviteUrl(token)}`,
     });
 
-    logEvent(meeting.id, 'INVITE_SENT', { userId: u.id, role: u.role });
+    logEvent(meeting.id, 'INVITE_SENT', { userId: u.id, role: u.role, assignedOwner: isOwner });
     invites.push({ id, userId: u.id });
   }
 
   db().prepare("UPDATE meetings SET status = 'handoff' WHERE id = ? AND status != 'ended'").run(meeting.id);
-  return { invites, alreadyAccepted: false };
+  return {
+    invites,
+    alreadyAccepted: false,
+    assignedOwner: assignedOwner
+      ? { id: assignedOwner.id, name: assignedOwner.name, email: assignedOwner.email, calendar_status: assignedOwner.calendar_status }
+      : null,
+  };
 }
 
 // GET /api/meetings - list meetings (team only)
@@ -183,6 +217,10 @@ router.get('/:roomId', (req: any, res) => {
     )
     .all(meeting.id);
 
+  const assignedOwner = meeting.owner_user_id
+    ? db().prepare('SELECT id, name, email, role, calendar_status FROM users WHERE id = ?').get(meeting.owner_user_id)
+    : null;
+
   res.json({
     ok: true,
     data: {
@@ -192,6 +230,7 @@ router.get('/:roomId', (req: any, res) => {
       features,
       knowledge: source ? { origin: source.origin, status: source.status, text: source.text } : null,
       participants,
+      assignedOwner,
       jitsiUrl,
       chatMessages,
     },
@@ -284,7 +323,7 @@ router.post('/:roomId/ask', async (req: any, res) => {
 
   if (action.tool === 'handoff') {
     logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
-    await sendHandoffInvites(meeting, question);
+    const handoffRes = await sendHandoffInvites(meeting, question);
     return res.json({
       ok: true,
       data: {
@@ -292,6 +331,7 @@ router.post('/:roomId/ask', async (req: any, res) => {
         args: {},
         reply: action.reply || 'Let me bring in a teammate.',
         handoff: true,
+        assignedOwner: handoffRes.assignedOwner,
         demoMode,
       },
     });
@@ -357,9 +397,9 @@ router.post('/:roomId/handoff', requireRole('ADMIN', 'SALES'), async (req: any, 
     ? req.body.reason.trim()
     : 'Team member requested handoff';
   logEvent(meeting.id, 'HANDOFF_REQUESTED', { by: req.user.id, reason });
-  const { invites } = await sendHandoffInvites(meeting, reason);
+  const { invites, assignedOwner } = await sendHandoffInvites(meeting, reason);
 
-  res.json({ ok: true, data: { status: 'handoff', invites } });
+  res.json({ ok: true, data: { status: 'handoff', invites, assignedOwner } });
 });
 
 // POST /api/meetings/:roomId/invite - SALES/ADMIN sends roster invites
