@@ -7,8 +7,8 @@ import { sendMail, inviteUrl as buildInviteUrl } from '../lib/email.ts';
 import { logEvent } from '../lib/events.ts';
 import { validateProductUrlAsync } from '../lib/validate.ts';
 import { geminiAction, isGeminiAvailable } from '../lib/gemini.ts';
-import { buildPrompt, demoFallbackAnswer, isOutOfScope } from '../lib/agent.ts';
-import { navigateToPage, clickElement, scrollPage } from '../lib/browser.ts';
+import { buildPrompt, demoFallbackAnswer, isOutOfScope, type ChatTurn } from '../lib/agent.ts';
+import { navigateToPage, clickElement, scrollPage, getLivePageContext } from '../lib/browser.ts';
 import { getLatestScreenshot, refreshScreenshotNow, startLiveRoom, stopLiveRoom } from '../lib/live.ts';
 import { generateAndSendReport } from '../lib/report.ts';
 
@@ -30,6 +30,32 @@ function getMeetingContext(meeting: any) {
     ? (db().prepare('SELECT id, name, description FROM features WHERE agent_id = ?').all(agent.id) as any[])
     : [];
   return { request, agent, source, features };
+}
+
+function getRecentChat(meetingId: string) {
+  const rows = db()
+    .prepare("SELECT id, type, payload_json FROM events WHERE meeting_id = ? AND type IN ('QUESTION_ASKED','ANSWERED','HANDOFF_REQUESTED') ORDER BY ts ASC LIMIT 30")
+    .all(meetingId) as { id: string; type: string; payload_json: string | null }[];
+
+  const uiMessages: { id: string; sender: 'prospect' | 'agent' | 'system'; text: string; tool?: string }[] = [];
+  const turns: ChatTurn[] = [];
+
+  for (const r of rows) {
+    try {
+      const p = JSON.parse(r.payload_json || '{}');
+      if (r.type === 'QUESTION_ASKED' && p.question) {
+        uiMessages.push({ id: r.id, sender: 'prospect', text: p.question });
+        turns.push({ role: 'prospect', text: p.question });
+      } else if (r.type === 'ANSWERED' && p.reply) {
+        uiMessages.push({ id: r.id, sender: 'agent', text: p.reply, tool: p.tool });
+        turns.push({ role: 'agent', text: p.reply });
+      } else if (r.type === 'HANDOFF_REQUESTED') {
+        uiMessages.push({ id: r.id, sender: 'system', text: 'A teammate has been invited to join this room.' });
+      }
+    } catch {}
+  }
+
+  return { uiMessages, turns: turns.slice(-6) };
 }
 
 async function sendHandoffInvites(meeting: any, reason: string) {
@@ -136,6 +162,8 @@ router.get('/:roomId', (req: any, res) => {
   const jitsiRoom = `metamate-${roomId}`;
   const jitsiUrl = `https://meet.jit.si/${jitsiRoom}`;
 
+  const chatMessages = getRecentChat(meeting.id).uiMessages;
+
   // Prospect view: strictly limited fields only
   if (!req.user) {
     return res.json({
@@ -144,6 +172,7 @@ router.get('/:roomId', (req: any, res) => {
         status: meeting.status,
         agentDisplayName: agent?.name ?? 'MetaMate Agent',
         jitsiUrl,
+        chatMessages,
       },
     });
   }
@@ -164,6 +193,7 @@ router.get('/:roomId', (req: any, res) => {
       knowledge: source ? { origin: source.origin, status: source.status, text: source.text } : null,
       participants,
       jitsiUrl,
+      chatMessages,
     },
   });
 });
@@ -190,9 +220,48 @@ router.post('/:roomId/ask', async (req: any, res) => {
   const { source, features } = getMeetingContext(meeting);
   const knowledgeText = source?.text ?? '';
   const productUrl = source?.origin ?? null;
+  const chatHistory = getRecentChat(meeting.id).turns;
+
+  async function executeTool(act: any): Promise<any> {
+    if (act.tool === 'navigateToPage') {
+      const targetUrl = String(act.args?.url || productUrl || '');
+      const check = await validateProductUrlAsync(targetUrl);
+      const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
+      if (!check.ok || check.host !== allowedHost) {
+        return { ok: false, error: 'Navigation outside product domain is blocked' };
+      }
+      const r = await navigateToPage(roomId, targetUrl, allowedHost);
+      if (r.ok) {
+        logEvent(meeting.id, 'PAGE_VISITED', { url: (r as any).url ?? targetUrl });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    if (act.tool === 'clickElement') {
+      const selector = String(act.args?.selector || act.args?.text || '');
+      const r = await clickElement(roomId, selector);
+      if (r.ok) {
+        logEvent(meeting.id, 'ACTION_DONE', { tool: 'clickElement', target: selector });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    if (act.tool === 'scrollPage') {
+      const direction = act.args?.direction === 'up' ? 'up' : 'down';
+      const amount = Number(act.args?.amount) || 500;
+      const r = await scrollPage(roomId, direction, amount);
+      if (r.ok) {
+        logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    return { ok: true };
+  }
 
   let action: any;
   let demoMode = false;
+  let livePage = await getLivePageContext(roomId);
 
   if (isOutOfScope(question)) {
     action = {
@@ -202,15 +271,15 @@ router.post('/:roomId/ask', async (req: any, res) => {
     };
   } else if (isGeminiAvailable()) {
     try {
-      const prompt = buildPrompt(question, features, knowledgeText, productUrl);
+      const prompt = buildPrompt(question, features, knowledgeText, productUrl, livePage, chatHistory);
       action = await geminiAction(prompt);
     } catch {
       demoMode = true;
-      action = demoFallbackAnswer(question, features, knowledgeText, productUrl);
+      action = demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
     }
   } else {
     demoMode = true;
-    action = demoFallbackAnswer(question, features, knowledgeText, productUrl);
+    action = demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
   }
 
   if (action.tool === 'handoff') {
@@ -228,34 +297,30 @@ router.post('/:roomId/ask', async (req: any, res) => {
     });
   }
 
-  let result: any = { ok: true };
-  if (action.tool === 'navigateToPage') {
-    const targetUrl = String(action.args?.url || productUrl || '');
-    const check = await validateProductUrlAsync(targetUrl);
-    const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
-    if (!check.ok || check.host !== allowedHost) {
-      result = { ok: false, error: 'Navigation outside product domain is blocked' };
-    } else {
-      result = await navigateToPage(roomId, targetUrl, allowedHost);
-      if (result.ok) {
-        logEvent(meeting.id, 'PAGE_VISITED', { url: result.url });
-        await refreshScreenshotNow(roomId);
+  let result = await executeTool(action);
+
+  // 2-step verification loop: if browser navigated/clicked, let Gemini verify the new page & explain
+  if (result.ok && (action.tool === 'navigateToPage' || action.tool === 'clickElement') && isGeminiAvailable() && !demoMode) {
+    try {
+      livePage = await getLivePageContext(roomId);
+      const followUpPrompt = buildPrompt(
+        question,
+        features,
+        knowledgeText,
+        productUrl,
+        livePage,
+        chatHistory,
+        `${action.tool} succeeded (now on ${livePage?.url ?? 'updated page'}).`
+      );
+      const nextAction = await geminiAction(followUpPrompt);
+      if (nextAction.tool === 'say' || nextAction.tool === 'scrollPage' || nextAction.tool === 'clickElement') {
+        if (nextAction.tool !== 'say') {
+          await executeTool(nextAction);
+        }
+        action = nextAction;
       }
-    }
-  } else if (action.tool === 'clickElement') {
-    const selector = String(action.args?.selector || action.args?.text || '');
-    result = await clickElement(roomId, selector);
-    if (result.ok) {
-      logEvent(meeting.id, 'ACTION_DONE', { tool: 'clickElement', target: selector });
-      await refreshScreenshotNow(roomId);
-    }
-  } else if (action.tool === 'scrollPage') {
-    const direction = action.args?.direction === 'up' ? 'up' : 'down';
-    const amount = Number(action.args?.amount) || 500;
-    result = await scrollPage(roomId, direction, amount);
-    if (result.ok) {
-      logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
-      await refreshScreenshotNow(roomId);
+    } catch {
+      // Keep the first action's reply if follow-up fails
     }
   }
 
