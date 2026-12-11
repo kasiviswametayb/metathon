@@ -827,6 +827,23 @@ export function spokenPurpose(purpose?: string | null): string | null {
   return text;
 }
 
+function tourLine(action: string, role: string): string {
+  const step = action.toLowerCase();
+  if (role === 'catalog') {
+    return 'This is the catalog, where a customer looks through the products. They can browse by category and open the item they want.';
+  }
+  if (role === 'product' && !/\badd\b/.test(step)) {
+    return 'This is the product page, where the shopper looks at one item before deciding to buy. It is the step between browsing and the cart.';
+  }
+  if (role === 'cart' && !/\badd\b/.test(step)) {
+    return 'This is the cart, where the chosen products are gathered. The shopper can review them and change the quantity before placing an order.';
+  }
+  if (role === 'admin' && !/remove|delete|create|publish|add the product/.test(step)) {
+    return 'This is the admin area, where staff see orders and inventory. They can check what sold and how much stock is left.';
+  }
+  return '';
+}
+
 function lineForStep(action: string, role: string): string {
   const step = action.toLowerCase();
   const adding = /\badd\b/.test(step);
@@ -859,8 +876,9 @@ export async function captionForPage(opts: {
   const action = opts.action.trim();
   const role = (opts.role || '').trim();
   const already = opts.alreadySaid ?? [];
+  const touring = !opts.question?.trim();
   const fallback = opts.ok
-    ? lineForStep(action, role)
+    ? (touring && tourLine(action, role)) || lineForStep(action, role)
     : "I couldn't complete that step.";
   const fitsStep = (line: string) => {
     const text = line.toLowerCase();
@@ -879,8 +897,10 @@ export async function captionForPage(opts: {
   };
   const accept = (reply: string, strict: boolean) => {
     const line = reply.replace(/\s+/g, ' ').trim();
-    if (!line || line.length > 140) return '';
-    if ((line.match(/[.!?]/g) || []).length > 1) return '';
+    const maxSentences = touring ? 3 : 1;
+    const maxLength = touring ? 360 : 140;
+    if (!line || line.length > maxLength) return '';
+    if ((line.match(/[.!?]/g) || []).length > maxSentences) return '';
     if (/is where you can use/i.test(line)) return '';
     if (strict && !fitsStep(line)) return '';
     if (already.some((prev) => sameSpokenLine(line, prev))) return '';
@@ -891,9 +911,12 @@ export async function captionForPage(opts: {
   if (!isLanguageModelAvailable()) return { reply: ready, demoMode: !ready };
   try {
     const prior = already.filter(Boolean).slice(-6).join(' | ') || 'none';
+    const lengthRule = touring
+      ? 'Write TWO short sentences about what this page is for. Use a third sentence only if two are not enough. Never write more than three.'
+      : 'Write ONE short sentence that answers the question by explaining this step.';
     const res = await completeJson(`
-Write ONE short sentence that answers the question by explaining this step.
-Question: ${opts.question?.trim() || 'Show this part of the product.'}
+${lengthRule}
+Question: ${opts.question?.trim() || 'Walk through this part of the product.'}
 Step: ${action || role || 'show this page'}
 Page role: ${role || 'page'}
 Already said: ${prior}
