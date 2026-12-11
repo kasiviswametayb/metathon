@@ -6,6 +6,7 @@ import { useAuth } from '../context/auth-context';
 export default function NewAgentPage() {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [scrapeLevel, setScrapeLevel] = useState<'quick' | 'standard' | 'deep'>('standard');
   const [showLogin, setShowLogin] = useState(false);
   const [loginUrl, setLoginUrl] = useState('');
   const [demoUsername, setDemoUsername] = useState('');
@@ -23,6 +24,7 @@ export default function NewAgentPage() {
       const payload: Record<string, unknown> = {
         name,
         source: { type: 'url', origin: url },
+        scrapeLevel,
       };
       if (showLogin && demoUsername.trim() && demoPassword) {
         payload.demoCredentials = {
@@ -81,6 +83,19 @@ export default function NewAgentPage() {
           />
         </div>
 
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1">How much to learn</label>
+          <select
+            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            value={scrapeLevel}
+            onChange={(e) => setScrapeLevel(e.target.value as 'quick' | 'standard' | 'deep')}
+          >
+            <option value="quick">Quick — public pages only</option>
+            <option value="standard">Standard — sign in and main pages</option>
+            <option value="deep">Deep — full control, including add to cart</option>
+          </select>
+        </div>
+
         <div className="border-t border-slate-100 pt-3">
           <button
             type="button"
@@ -93,7 +108,7 @@ export default function NewAgentPage() {
           {showLogin && (
             <div className="mt-3 space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
               <p className="text-xs text-slate-600">
-                Use test-only demo credentials. Held in server memory for scraping & live walkthrough (never stored in the database).
+                Credentials are stored locally for this demo and are used to type into the product. They are not sent to the meeting page.
               </p>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Admin / Login page URL (optional)</label>
@@ -135,7 +150,7 @@ export default function NewAgentPage() {
           disabled={loading}
           className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
         >
-          {loading ? 'Scraping & creating...' : 'Create agent'}
+          {loading ? 'Starting...' : 'Create agent'}
         </button>
       </form>
     </div>

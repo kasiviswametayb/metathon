@@ -138,8 +138,17 @@ async function azureJson(prompt: string): Promise<any> {
   return JSON.parse(stripJsonFences(text));
 }
 
-/** Gemini first. Azure Chat Completions only after Gemini throws and all AZURE_OPENAI_* values are set. */
+/** Gemini first, unless LLM_PROVIDER=azure. Azure is also the fallback when Gemini throws. */
 export async function completeJson(prompt: string): Promise<any> {
+  const preferAzure = process.env.LLM_PROVIDER?.trim().toLowerCase() === 'azure';
+  if (preferAzure && isAzureConfigured()) {
+    try {
+      return await azureJson(prompt);
+    } catch (err) {
+      if (!isGeminiAvailable()) throw err;
+    }
+  }
+
   let geminiError: unknown;
   if (isGeminiAvailable()) {
     try {

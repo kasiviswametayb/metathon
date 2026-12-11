@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { db } from '../lib/db.ts';
 import { requireRole } from '../lib/auth.ts';
 import { validateProductUrlAsync } from '../lib/validate.ts';
-import { scrapeAndExtractForAgent } from '../lib/knowledge.ts';
+import { startProductExploration, type ScrapeLevel } from '../lib/knowledge.ts';
 
 const router = Router();
 
@@ -20,14 +20,15 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
         password: z.string().min(1),
       })
       .optional(),
+    scrapeLevel: z.enum(['quick', 'standard', 'deep']).optional(),
   }).safeParse(req.body);
 
   if (!body.success) {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'agentId and valid url required' } });
   }
 
-  const { agentId, url, demoCredentials } = body.data;
-  const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(agentId);
+  const { agentId, url, demoCredentials, scrapeLevel } = body.data;
+  const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(agentId) as any;
   if (!agent) {
     return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   }
@@ -52,18 +53,19 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
       .run(sourceId, agentId, 'url', url, 'scraping');
   }
 
-  const result = await scrapeAndExtractForAgent(agentId, sourceId, url, demoCredentials);
-  if (!result.ok) {
-    return res.status(400).json({ ok: false, error: { code: 'SCRAPE_FAILED', message: result.error ?? 'Explore failed' } });
-  }
+  const level = (scrapeLevel || agent.scrape_level || 'standard') as ScrapeLevel;
+  db()
+    .prepare("UPDATE agents SET status = 'scraping', scrape_level = ?, progress = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(level, 'Starting', agentId);
+  startProductExploration(agentId, sourceId, url, level, demoCredentials);
 
   res.json({
     ok: true,
     data: {
       sourceId,
-      features: result.features,
-      status: 'ready',
-      demoMode: result.demoMode,
+      features: [],
+      status: 'scraping',
+      demoMode: false,
     },
   });
 });

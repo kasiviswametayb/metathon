@@ -15,9 +15,9 @@ export default function AgentDetailPage() {
   const [toast, setToast] = useState('');
   const { user, setDemoMode } = useAuth();
 
-  async function loadAgent() {
+  async function loadAgent(quiet = false) {
     if (!id) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setError('');
     try {
       const res = await api.get(`/agents/${id}`);
@@ -25,13 +25,21 @@ export default function AgentDetailPage() {
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load agent'));
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadAgent();
   }, [id]);
+
+  useEffect(() => {
+    if (!agent || (agent.status !== 'scraping' && agent.sources?.[0]?.status !== 'scraping')) return;
+    const timer = window.setInterval(() => {
+      void loadAgent(true);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [id, agent?.status, agent?.sources?.[0]?.status]);
 
   async function runScrape() {
     if (!agent || !agent.sources?.[0]) return;
@@ -42,12 +50,13 @@ export default function AgentDetailPage() {
       const res = await api.post('/sources', {
         agentId: agent.id,
         url: agent.sources[0].origin,
+        scrapeLevel: agent.scrape_level || 'standard',
       });
       if (res.data?.data?.demoMode) {
         setDemoMode(true);
       }
-      setToast('Knowledge refreshed successfully.');
-      await loadAgent();
+      setToast('Learning the product in the background.');
+      await loadAgent(true);
     } catch (err) {
       setError(extractErrorMessage(err, 'Scraping failed'));
     } finally {
@@ -76,13 +85,19 @@ export default function AgentDetailPage() {
           {isAdmin && source && (
             <button
               onClick={runScrape}
-              disabled={scraping}
+              disabled={scraping || agent.status === 'scraping'}
               className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
             >
-              {scraping ? 'Scraping...' : 'Re-scrape URL'}
+              {scraping || agent.status === 'scraping' ? 'Learning...' : 'Re-scrape URL'}
             </button>
           )}
         </div>
+        <p className="text-sm text-slate-600 mt-1">
+          {agent.progress || 'Waiting for product knowledge'}
+          {typeof agent.pageCount === 'number' ? ` · ${agent.pageCount} pages` : ''}
+          {typeof agent.workflowCount === 'number' ? ` · ${agent.workflowCount} workflows` : ''}
+          {agent.hasDemoLogin ? ' · test login saved' : ''}
+        </p>
       </div>
 
       {toast && (
@@ -110,6 +125,24 @@ export default function AgentDetailPage() {
           )}
         </div>
       )}
+
+      <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
+        <h2 className="text-sm font-semibold text-slate-900 mb-3">
+          Pages ({agent.pages?.length ?? agent.pageCount ?? 0})
+        </h2>
+        {!agent.pages || agent.pages.length === 0 ? (
+          <p className="text-sm text-slate-500">Pages appear here as the product is learned.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {agent.pages.map((page) => (
+              <li key={page.url} className="py-2.5">
+                <p className="text-sm font-medium text-slate-900">{page.title || page.url}</p>
+                <p className="text-xs text-slate-600 mt-0.5">{page.purpose}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
         <h2 className="text-sm font-semibold text-slate-900 mb-3">

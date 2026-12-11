@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { db } from '../lib/db.ts';
 import { requireRole } from '../lib/auth.ts';
 import { validateProductUrlAsync } from '../lib/validate.ts';
-import { scrapeAndExtractForAgent } from '../lib/knowledge.ts';
+import { startProductExploration, saveDemoCredentials, kbCounts, listKbPages, listKbWorkflows, type ScrapeLevel } from '../lib/knowledge.ts';
 
 const router = Router();
 
@@ -37,6 +37,7 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
         password: z.string().min(1),
       })
       .optional(),
+    scrapeLevel: z.enum(['quick', 'standard', 'deep']).default('standard'),
   }).safeParse(req.body);
 
   if (!body.success) {
@@ -55,24 +56,31 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
 
   const id = crypto.randomUUID();
   const sourceId = crypto.randomUUID();
+  const level = body.data.scrapeLevel as ScrapeLevel;
 
   try {
-    db().prepare('INSERT INTO agents (id, name, status) VALUES (?, ?, ?)').run(id, body.data.name.trim(), 'scraping');
+    db()
+      .prepare('INSERT INTO agents (id, name, status, scrape_level, progress) VALUES (?, ?, ?, ?, ?)')
+      .run(id, body.data.name.trim(), 'scraping', level, 'Starting');
     db()
       .prepare('INSERT INTO knowledge_sources (id, agent_id, type, origin, status) VALUES (?, ?, ?, ?, ?)')
       .run(sourceId, id, body.data.source?.type ?? 'url', origin, 'scraping');
+    if (body.data.demoCredentials) saveDemoCredentials(id, body.data.demoCredentials);
+    startProductExploration(id, sourceId, origin, level);
 
-    const scrapeResult = await scrapeAndExtractForAgent(id, sourceId, origin, body.data.demoCredentials);
-    const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(id) as any;
-    const sources = db().prepare('SELECT * FROM knowledge_sources WHERE agent_id = ?').all(id);
+    const agent = db().prepare('SELECT id, name, status, scrape_level, progress, created_at, updated_at FROM agents WHERE id = ?').get(id) as any;
+    const sources = db()
+      .prepare('SELECT id, type, origin, status, created_at FROM knowledge_sources WHERE agent_id = ?')
+      .all(id);
 
     res.json({
       ok: true,
       data: {
         ...agent,
         sources,
-        features: scrapeResult.features,
-        demoMode: scrapeResult.demoMode,
+        features: [],
+        ...kbCounts(id),
+        demoMode: false,
       },
     });
   } catch (e: any) {
@@ -82,15 +90,30 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
 
 // GET /api/agents/:id - team only
 router.get('/:id', requireRole('ADMIN', 'SALES', 'PRODUCT'), (req, res) => {
-  const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(req.params.id) as any;
+  const agent = db()
+    .prepare('SELECT id, name, status, scrape_level, progress, created_at, updated_at FROM agents WHERE id = ?')
+    .get(req.params.id) as any;
   if (!agent) {
     return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   }
 
-  const sources = db().prepare('SELECT * FROM knowledge_sources WHERE agent_id = ?').all(req.params.id);
+  const sources = db()
+    .prepare('SELECT id, agent_id, type, origin, status, text, created_at FROM knowledge_sources WHERE agent_id = ?')
+    .all(req.params.id);
   const features = db().prepare('SELECT * FROM features WHERE agent_id = ?').all(req.params.id);
+  const counts = kbCounts(req.params.id);
 
-  res.json({ ok: true, data: { ...agent, sources, features } });
+  res.json({
+    ok: true,
+    data: {
+      ...agent,
+      sources,
+      features,
+      ...counts,
+      pages: listKbPages(req.params.id),
+      workflows: listKbWorkflows(req.params.id),
+    },
+  });
 });
 
 // DELETE /api/agents/:id - ADMIN only
@@ -102,6 +125,9 @@ router.delete('/:id', requireRole('ADMIN'), (req, res) => {
 
   const tx = db().transaction(() => {
     db().prepare('DELETE FROM features WHERE agent_id = ?').run(req.params.id);
+    db().prepare('DELETE FROM kb_pages WHERE agent_id = ?').run(req.params.id);
+    db().prepare('DELETE FROM kb_workflows WHERE agent_id = ?').run(req.params.id);
+    db().prepare('DELETE FROM demo_credentials WHERE agent_id = ?').run(req.params.id);
     db().prepare('DELETE FROM knowledge_sources WHERE agent_id = ?').run(req.params.id);
     db().prepare('DELETE FROM requests WHERE agent_id = ?').run(req.params.id);
     db().prepare('DELETE FROM agents WHERE id = ?').run(req.params.id);

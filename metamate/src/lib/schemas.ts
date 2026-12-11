@@ -34,11 +34,18 @@ export interface Agent {
   id: string;
   name: string;
   status: string;
+  scrape_level?: string;
+  progress?: string | null;
   created_at?: string;
   updated_at?: string;
   sources?: KnowledgeSource[];
   features?: Feature[];
   featureCount?: number;
+  pageCount?: number;
+  workflowCount?: number;
+  hasDemoLogin?: boolean;
+  pages?: { url: string; title: string; purpose: string }[];
+  workflows?: { name: string; steps: { goal: string; tool: string }[] }[];
 }
 
 export interface DemoRequest {

@@ -1,5 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { validateProductUrlAsync, isAllowedHost } from './validate.ts';
+import { db } from './db.ts';
 
 export interface DemoCredentials {
   loginUrl?: string;
@@ -12,12 +13,18 @@ export interface NavItem {
   url: string;
 }
 
+export interface FormField {
+  label: string;
+  type: string;
+}
+
 export interface LivePageContext {
   url: string;
   title: string;
   clickables: string[];
   clickableItems: NavItem[];
   headings: string[];
+  fields: FormField[];
   visibleSnippet: string;
 }
 
@@ -46,6 +53,24 @@ export function setAgentDemoCredentials(agentId: string, creds?: Partial<DemoCre
 export function getAgentDemoCredentials(agentId?: string | null): DemoCredentials | null {
   if (agentId && agentCredentials.has(agentId)) {
     return agentCredentials.get(agentId)!;
+  }
+  if (agentId) {
+    try {
+      const row = db()
+        .prepare('SELECT login_url, username, password FROM demo_credentials WHERE agent_id = ?')
+        .get(agentId) as { login_url?: string | null; username: string; password: string } | undefined;
+      if (row?.username && row.password) {
+        const creds: DemoCredentials = {
+          loginUrl: row.login_url || undefined,
+          username: row.username,
+          password: row.password,
+        };
+        agentCredentials.set(agentId, creds);
+        return creds;
+      }
+    } catch {
+      // Table may not exist yet during early startup.
+    }
   }
   const username = process.env.PRODUCT_TEST_USER?.trim();
   const password = process.env.PRODUCT_TEST_PASS?.trim();
@@ -80,7 +105,7 @@ async function getSharedContext(): Promise<BrowserContext> {
   return sharedContext;
 }
 
-async function tryAutoLogin(page: Page, creds: DemoCredentials | null, allowedHost: string): Promise<boolean> {
+export async function tryAutoLogin(page: Page, creds: DemoCredentials | null, allowedHost: string): Promise<boolean> {
   if (!creds) return false;
   try {
     const passLoc = page.locator('input[type="password"]').first();
@@ -559,6 +584,7 @@ export async function getLivePageContext(
 
     const bodyRaw = await session.page.locator('body').innerText().catch(() => '');
     const visibleSnippet = bodyRaw.replace(/\s+/g, ' ').trim().slice(0, 1200);
+    const fields = await collectFormFields(session.page);
 
     return {
       url,
@@ -566,11 +592,117 @@ export async function getLivePageContext(
       clickables,
       clickableItems: navItems.slice(0, 20),
       headings,
+      fields,
       visibleSnippet,
     };
   } catch {
     return null;
   }
+}
+
+export async function typeIntoField(
+  roomId: string,
+  label: string,
+  text: string,
+  fallbackUrl?: string | null,
+  agentId?: string
+) {
+  const session = await waitForMeetingSession(roomId, fallbackUrl, agentId);
+  if (!session) return { ok: false, error: 'No active product browser session' };
+
+  const target = label.trim();
+  const page = session.page;
+  const candidates = [];
+  if (/pass/i.test(target)) candidates.push(page.locator('input[type="password"]').first());
+  if (/email|user/i.test(target)) {
+    candidates.push(page.locator('input[type="email"], input[name*="email" i], input[name*="user" i]').first());
+  }
+  candidates.push(page.getByLabel(target, { exact: false }).first());
+  candidates.push(page.getByPlaceholder(target, { exact: false }).first());
+  if (target) {
+    candidates.push(page.locator(`input[name="${target}" i], input[id="${target}" i], textarea[name="${target}" i]`).first());
+  }
+
+  try {
+    for (const loc of candidates) {
+      if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
+        await loc.fill(text, { timeout: 4000 });
+        return { ok: true, label: target, url: page.url() };
+      }
+    }
+    return { ok: false, error: 'Field not found' };
+  } catch (e: any) {
+    return { ok: false, error: e?.message ?? 'Could not type into field' };
+  }
+}
+
+export async function loginIfFormVisible(roomId: string, agentId?: string): Promise<boolean> {
+  const session = sessions.get(roomId);
+  if (!session) return false;
+  const creds = getAgentDemoCredentials(agentId || session.agentId);
+  if (!creds) return false;
+  const pass = session.page.locator('input[type="password"]').first();
+  if ((await pass.count().catch(() => 0)) === 0) return false;
+  if (!(await pass.isVisible().catch(() => false))) return false;
+  return tryAutoLogin(session.page, creds, session.productHost);
+}
+
+async function collectFormFields(page: Page): Promise<FormField[]> {
+  const loc = page.locator('input, textarea, select');
+  const count = Math.min(await loc.count().catch(() => 0), 20);
+  const fields: FormField[] = [];
+  for (let i = 0; i < count; i++) {
+    const el = loc.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const type = ((await el.getAttribute('type').catch(() => null)) || 'text').toLowerCase();
+    if (type === 'hidden' || type === 'submit' || type === 'button') continue;
+    const name = (await el.getAttribute('name').catch(() => null)) || '';
+    const placeholder = (await el.getAttribute('placeholder').catch(() => null)) || '';
+    const aria = (await el.getAttribute('aria-label').catch(() => null)) || '';
+    const id = (await el.getAttribute('id').catch(() => null)) || '';
+    let label = (aria || placeholder || name || id || type).replace(/\s+/g, ' ').trim();
+    if (id) {
+      const lab = page.locator(`label[for="${id.replace(/"/g, '')}"]`).first();
+      if ((await lab.count().catch(() => 0)) > 0) {
+        const text = (await lab.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+        if (text) label = text;
+      }
+    }
+    fields.push({ label: label.slice(0, 80), type });
+    if (fields.length >= 12) break;
+  }
+  return fields;
+}
+
+export async function inspectPage(page: Page, allowedHost: string) {
+  const url = page.url();
+  const title = await page.title().catch(() => '');
+  const navItems = await collectPageNavItems(page, url, allowedHost);
+  const rawButtons = await page.locator('button, [role="button"]').allInnerTexts().catch(() => []);
+  const buttonTexts = rawButtons
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length > 0 && s.length <= 60);
+  const clickables = Array.from(new Set([...navItems.map((n) => n.text), ...buttonTexts])).slice(0, 25);
+  const rawHeadings = await page.locator('h1, h2, h3').allInnerTexts().catch(() => []);
+  const headings = Array.from(
+    new Set(rawHeadings.map((s) => s.replace(/\s+/g, ' ').trim()).filter((s) => s.length > 0 && s.length <= 100))
+  ).slice(0, 8);
+  const fields = await collectFormFields(page);
+  const bodyRaw = await page.locator('body').innerText().catch(() => '');
+  const visibleSnippet = bodyRaw.replace(/\s+/g, ' ').trim().slice(0, 500);
+  return { url, title, headings, clickables, clickableItems: navItems.slice(0, 20), fields, visibleSnippet };
+}
+
+export async function openScratchContext() {
+  const browser = await getBrowser();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false });
+  const page = await context.newPage();
+  return {
+    page,
+    close: async () => {
+      await context.close().catch(() => {});
+    },
+  };
 }
 
 export async function closeMeetingBrowser(roomId: string) {

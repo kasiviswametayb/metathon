@@ -16,7 +16,7 @@ router.post('/send', (req, res) => {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Valid email, subject, and text are required' } });
   }
 
-  sendMail(body.data).then((result :any) => {
+  sendMail({ to: body.data.to, subject: body.data.subject, text: body.data.text ?? '', html: body.data.html }).then((result :any) => {
     if (result.ok) {
       res.json({ ok: true , result});
     } else {

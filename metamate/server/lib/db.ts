@@ -70,6 +70,12 @@ function migrateLegacyTables() {
     if (tableExists('meetings') && !hasColumn('meetings', 'owner_user_id')) {
       dbInstance.exec('ALTER TABLE meetings ADD COLUMN owner_user_id TEXT;');
     }
+    if (tableExists('agents') && !hasColumn('agents', 'scrape_level')) {
+      dbInstance.exec("ALTER TABLE agents ADD COLUMN scrape_level TEXT NOT NULL DEFAULT 'quick';");
+    }
+    if (tableExists('agents') && !hasColumn('agents', 'progress')) {
+      dbInstance.exec('ALTER TABLE agents ADD COLUMN progress TEXT;');
+    }
     if (tableExists('products')) {
       dbInstance.exec('DROP TABLE products;');
     }
@@ -189,6 +195,34 @@ export function initDb() {
       content_json TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (meeting_id) REFERENCES meetings(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS kb_pages (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      url TEXT NOT NULL,
+      title TEXT,
+      purpose TEXT,
+      controls_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS kb_workflows (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      steps_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS demo_credentials (
+      agent_id TEXT PRIMARY KEY,
+      login_url TEXT,
+      username TEXT NOT NULL,
+      password TEXT NOT NULL,
+      FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
     );
   `);
 

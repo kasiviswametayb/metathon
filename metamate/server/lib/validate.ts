@@ -113,6 +113,7 @@ export const ActionSchema = z.object({
     'clickElement',
     'scrollPage',
     'zoomPage',
+    'typeIntoField',
     'say',
     'handoff',
   ]),

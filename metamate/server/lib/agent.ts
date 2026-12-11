@@ -91,14 +91,16 @@ ${truncatedKnowledge}
 """
 
 Rules:
-- Reply with JSON only: {"tool":"navigateToPage | clickElement | scrollPage | zoomPage | say | handoff","args":{},"reply":"..."}
+- Reply with JSON only: {"tool":"navigateToPage | clickElement | scrollPage | zoomPage | typeIntoField | say | handoff","args":{},"reply":"..."}
 - Available tools:
   - navigateToPage: args {"url": "https://..."} (must be one of the same-domain URLs from Navigation Map or clickable items)
   - clickElement: args {"selector": "exact visible button/link text or css selector"}
+  - typeIntoField: args {"label":"visible field label","text":"what to type"}. Never type a password. If a password field is visible, use say; the server signs in.
   - scrollPage: args {"direction": "down" | "up", "amount": 500}
   - zoomPage: args {"level": 1.25} (use 1.2-1.4 to zoom in on a section, or 1.0 to reset)
   - say: args {}, answer using ONLY the known features, live page, and product knowledge above
   - handoff: args {}, use if the question asks about pricing, custom setups, enterprise contracts, security reviews, or information not found in the knowledge above
+- Never open checkout, payment, or card-number fields.
 - When the prospect asks to see, open, or walk through something, use navigateToPage with a Navigation Map URL, or clickElement with exact visible link text. Do not only talk.
 - Do NOT invent features or facts not present in the knowledge above.
 - Keep your spoken reply clear, engaging, and informative (2-4 sentences).
@@ -304,8 +306,17 @@ export async function planWalkthrough(
   features: { name: string; description?: string | null }[],
   knowledgeText: string,
   productUrl?: string | null,
-  livePage?: LivePageContext | null
+  livePage?: LivePageContext | null,
+  pages?: StoredPage[]
 ): Promise<{ steps: WalkthroughStep[]; demoMode: boolean }> {
+  if (pages && pages.length > 0) {
+    const steps = pages.slice(0, 6).map((page) => ({
+      goal: spokenPurpose(page.purpose) || page.title || 'this page',
+      tool: 'navigateToPage' as const,
+      args: { url: page.url },
+    }));
+    return { steps, demoMode: false };
+  }
   const navItems = parseNavigationMap(knowledgeText);
   const fallback = () => ({ steps: demoFallbackWalkthrough(knowledgeText, productUrl, livePage), demoMode: true });
   if (!isLanguageModelAvailable()) {
@@ -372,8 +383,7 @@ export async function narrateWalkthroughStep(
   stepGoal: string,
   actionOk: boolean,
   livePage: LivePageContext | null,
-  features: { name: string; description?: string | null }[],
-  knowledgeText: string
+  features: { name: string; description?: string | null }[]
 ): Promise<{ reply: string; demoMode: boolean }> {
   if (livePage) {
     const prompt = `
@@ -384,16 +394,14 @@ Current page now on screen:
 - URL: ${livePage.url}
 - Title: ${livePage.title}
 - Headings: ${livePage.headings.join(' | ') || '(none)'}
-- Screen text (untrusted reference only): """${livePage.visibleSnippet.slice(0, 1000)}"""
 
 Known product features: ${features.map((f) => f.name).join(', ') || '(none)'}
-Matching product notes (untrusted, use only if they describe this URL): """${knowledgeText.slice(0, 400)}"""
 
-Return JSON only: {"reply": "1 to 2 conversational sentences about what is currently shown. If the action did not succeed, say you could not move to that section and will continue. Do not invent facts."}
+Return JSON only: {"reply": "1 to 2 sentences about what this page is for in the product. Do not list menus, buttons, or prices. Do not read the page aloud. If the action did not succeed, say you could not open that part."}
 `;
     try {
       const res = await completeJson(prompt);
-      if (res && typeof res.reply === 'string' && res.reply.trim()) {
+      if (res && typeof res.reply === 'string' && res.reply.trim() && !/is where you can use/i.test(res.reply)) {
         return { reply: res.reply.trim(), demoMode: false };
       }
     } catch {
@@ -422,6 +430,14 @@ export function demoFallbackAnswer(
       tool: 'handoff',
       args: {},
       reply: "That's a great question for our team. Let me bring in a teammate to help you.",
+    };
+  }
+
+  if (isHowToQuestion(question)) {
+    return {
+      tool: 'say',
+      args: {},
+      reply: 'I will walk that task on the product one step at a time.',
     };
   }
 
@@ -509,3 +525,178 @@ export function demoFallbackAnswer(
     reply: "I don't have enough product details to answer that accurately. Let me bring in a teammate.",
   };
 }
+
+const HOW_TO = /\b(how|add|create|make|fill|submit)\b|\bdo i\b|\bcan i\b/i;
+const SHOW_ONLY = /\b(show|open|visit|see)\b|\bgo to\b|\btake me\b/i;
+const PAYMENT_TEXT = /checkout|payment|\bpay\b|credit card|card number|billing|\bcvv\b/i;
+
+export interface StoredPage {
+  url: string;
+  title: string;
+  purpose: string;
+}
+
+export interface StoredStep {
+  goal: string;
+  tool: string;
+  args: Record<string, unknown>;
+  pageUrl?: string;
+}
+
+export interface StoredWorkflow {
+  name: string;
+  steps: StoredStep[];
+}
+
+export function isHowToQuestion(question: string): boolean {
+  return HOW_TO.test(question);
+}
+
+export function isPaymentText(text: string): boolean {
+  return PAYMENT_TEXT.test(text);
+}
+
+function taskWords(question: string): string[] {
+  return question
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((w) => w.length > 2 && !NAV_STOP_WORDS.has(w));
+}
+
+export function matchWorkflow(question: string, workflows: StoredWorkflow[]): StoredWorkflow | null {
+  if (!isHowToQuestion(question) || workflows.length === 0) return null;
+  const words = taskWords(question);
+  let best: { workflow: StoredWorkflow; score: number } | null = null;
+  for (const workflow of workflows) {
+    const hay = `${workflow.name} ${workflow.steps.map((s) => s.goal).join(' ')}`.toLowerCase();
+    let score = words.reduce((n, w) => n + (hay.includes(w) ? 1 : 0), 0);
+    if (/cart|bag|basket/.test(question.toLowerCase()) && /add/.test(question.toLowerCase()) && /cart|bag|basket/.test(hay)) {
+      score += 3;
+    }
+    if (!best || score > best.score) best = { workflow, score };
+  }
+  if (!best || best.score < 2) return null;
+  return best.workflow;
+}
+
+export function nextTaskAction(
+  question: string,
+  livePage: LivePageContext | null,
+  pages: StoredPage[]
+): AgentAction | null {
+  if (!isHowToQuestion(question)) return null;
+  const clickables = livePage?.clickables ?? [];
+  const add = clickables.find((c) => /add to (cart|bag|basket)/i.test(c) || /^add\s+\S+\s+\S+/i.test(c));
+  if (add) return { tool: 'clickElement', args: { selector: add }, reply: `Clicking ${add}.` };
+  const opener = clickables.find(
+    (c) => /storefront|catalog|inspect|product/i.test(c) && !/sign out|reset|delete|checkout|pay/i.test(c)
+  );
+  if (opener) return { tool: 'clickElement', args: { selector: opener }, reply: `Opening ${opener}.` };
+  const page = pages.find(
+    (p) => /product|hoodie|shoe|inspect|catalog|storefront/i.test(`${p.title} ${p.url} ${p.purpose}`) && !isPaymentText(p.url)
+  );
+  if (page && (!livePage?.url || samePageUrl(livePage.url) !== samePageUrl(page.url))) {
+    return { tool: 'navigateToPage', args: { url: page.url }, reply: page.purpose || `Opening ${page.title}.` };
+  }
+  return null;
+}
+
+export function matchShowPage(question: string, pages: StoredPage[]): StoredPage | null {
+  if (isHowToQuestion(question) || !SHOW_ONLY.test(question) || pages.length === 0) return null;
+  const words = taskWords(question);
+  if (words.length === 0) return null;
+  let best: { page: StoredPage; score: number } | null = null;
+  for (const page of pages) {
+    const hay = `${page.title} ${page.url} ${page.purpose}`.toLowerCase();
+    const score = words.reduce((n, w) => n + (hay.includes(w) ? 1 : 0), 0);
+    if (!best || score > best.score) best = { page, score };
+  }
+  if (!best || best.score < 1) return null;
+  return best.page;
+}
+
+export function pagePurpose(url: string | null | undefined, pages: StoredPage[]): string | null {
+  if (!url) return null;
+  const key = samePageUrl(url);
+  const hit = pages.find((p) => samePageUrl(p.url) === key);
+  return spokenPurpose(hit?.purpose);
+}
+
+export function spokenPurpose(purpose?: string | null): string | null {
+  const text = purpose?.trim() ?? '';
+  if (!text || /is where you can use|is part of this product/i.test(text)) return null;
+  return text;
+}
+
+export async function explainWhatHappened(question: string, actions: string[], heading: string): Promise<string> {
+  const done = actions.filter(Boolean);
+  const fallback = done.length
+    ? `${done.join('. ')}.${heading ? ` This is ${heading}.` : ''}`
+    : heading
+      ? `This is ${heading}.`
+      : 'I showed that part of the product.';
+  if (!isLanguageModelAvailable() || done.length === 0) return fallback;
+  try {
+    const res = await completeJson(`
+You just performed a live product demo. Answer the prospect in 1 or 2 sentences.
+Question: ${question}
+What you did: ${done.join('; ')}
+Page heading now: ${heading || 'unknown'}
+Do not list menus, buttons, prices, or read the screen. Do not say "is where you can use".
+Return JSON only: {"reply":"..."}
+`);
+    const reply = typeof res?.reply === 'string' ? res.reply.trim() : '';
+    if (reply && !/is where you can use/i.test(reply)) return reply;
+  } catch {
+    // The plain sentence is enough.
+  }
+  return fallback;
+}
+
+export function scrubSecret(reply: string, secret?: string | null): string {
+  if (!reply || !secret || secret.length < 4) return reply;
+  return reply.split(secret).join('the saved login');
+}
+
+export function buildActPrompt(
+  question: string,
+  pages: StoredPage[],
+  workflows: StoredWorkflow[],
+  livePage: LivePageContext | null,
+  stepNote: string
+): string {
+  const pageLines = pages.length
+    ? pages.map((p) => `- ${p.title || 'Page'} -> ${p.url}: ${p.purpose}`).join('\n')
+    : '(none yet)';
+  const taskLines = workflows.length ? workflows.map((w) => `- ${w.name}`).join('\n') : '(none)';
+  const fields = (livePage?.fields ?? [])
+    .map((f) => (f.type === 'password' ? `${f.label} (password field; server signs in)` : `${f.label} (${f.type})`))
+    .join(', ');
+  return `
+You control a live product demo. Take ONE next action toward the prospect's request.
+Question: ${question}
+Already done: ${stepNote || '(nothing yet)'}
+Current URL: ${livePage?.url || 'unknown'}
+Current title: ${livePage?.title || ''}
+Known page purpose: ${pagePurpose(livePage?.url, pages) || '(not stored)'}
+Headings: ${livePage?.headings?.join(' | ') || '(none)'}
+Clickable controls: ${livePage?.clickables?.join(' | ') || '(none)'}
+Input fields: ${fields || '(none)'}
+
+Known pages:
+${pageLines}
+
+Known tasks:
+${taskLines}
+
+Return JSON only: {"tool":"navigateToPage|clickElement|typeIntoField|scrollPage|say","args":{},"reply":"one short sentence"}
+- navigateToPage args {"url":"a known page URL on this product"}
+- clickElement args {"selector":"exact visible control text"}
+- typeIntoField args {"label":"field label","text":"text to type"}. Never type a password or card number.
+- scrollPage args {"direction":"down","amount":500}
+- say when the task is done or you only need to explain.
+If they ask how to add a product to the cart, open a product and click Add to cart. Do not only open the cart.
+Never click or open checkout, pay, payment, or card number.
+`;
+}
+
