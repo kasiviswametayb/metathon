@@ -1,70 +1,32 @@
+import 'dotenv/config';
 import nodemailer, { type Transporter } from 'nodemailer';
-import fs from 'fs';
-import path from 'path';
 
-const LOG_DIR = path.join(process.cwd(), 'email-log');
-if (!fs.existsSync(LOG_DIR)) {
-  fs.mkdirSync(LOG_DIR, { recursive: true });
-}
+const sender = process.env.SMTP_FROM ?? 'hello@example.com';
 
-let transporter: Transporter | null = null;
-
-function getTransporter() {
-  if (!transporter) {
-    const host = process.env.SMTP_HOST ?? 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT ?? 587);
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-
-    if (!user || !pass) return null;
-
-    transporter = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
-  }
-  return transporter;
-}
-
-function logEmailToFile(options: { to: string; subject: string; text: string; html?: string }): string {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const safeTo = options.to.replace(/[^a-zA-Z0-9]/g, '_');
-  const fileName = `${timestamp}_${safeTo}.eml`;
-  const filePath = path.join(LOG_DIR, fileName);
-
-  const eml = [
-    `To: ${options.to}`,
-    `Subject: ${options.subject}`,
-    `From: ${process.env.SMTP_FROM ?? 'noreply@metamate.local'}`,
-    `Date: ${new Date().toISOString()}`,
-    `X-MetaMate-Logged: true`,
-    ``,
-    options.text,
-    options.html ? `\n\n--HTML--\n${options.html}` : '',
-  ].join('\n');
-
-  fs.writeFileSync(filePath, eml, 'utf-8');
-  console.log(`[EMAIL LOGGER] SMTP not configured. Email logged to: ${fileName}`);
-  return filePath;
-}
+const transporter: Transporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST ?? 'sandbox.smtp.mailtrap.io',
+  port: Number(process.env.SMTP_PORT ?? 2525),
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
+});
 
 export async function sendMail(options: {
   to: string;
   subject: string;
   text: string;
   html?: string;
-}): Promise<{ ok: boolean; simulated?: boolean; error?: string }> {
-  const t = getTransporter();
-  if (!t) {
-    logEmailToFile(options);
-    return { ok: true, simulated: true };
-  }
+}): Promise<{ ok: boolean; error?: string, res?:any }> {
   try {
-    await t.sendMail({
-      from: process.env.SMTP_FROM ?? 'noreply@metamate.local',
+    const res =  await transporter.sendMail({
+      from: sender,
       to: options.to,
       subject: options.subject,
       text: options.text,
       html: options.html,
     });
-    return { ok: true };
+    return { ok: true, res: res };
   } catch (e: any) {
     console.log('[EMAIL ERROR]', e.message);
     return { ok: false, error: e.message };
