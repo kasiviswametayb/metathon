@@ -130,6 +130,10 @@ export function isOutOfScope(text: string): boolean {
     'soc2',
     'human',
     'teammate',
+    'team mate',
+    'team member',
+    'talk to team',
+    'speak to team',
     'salesperson',
   ];
   return OUT_OF_SCOPE_KEYS.some((k) => lower.includes(k));
@@ -794,7 +798,12 @@ function lineForStep(action: string, role: string): string {
   if (role === 'admin' && /create|add the product|publish/.test(step)) return 'The new product is added to the catalog.';
   if (role === 'admin') return 'This is the admin area for orders and stock.';
   if (role === 'checkout') return '';
-  return '';
+  const cleaned = action.replace(/[.!?]+/g, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || /enter your|delivery details|button|heading|menu|₹|\$|\bprice\b/i.test(cleaned)) {
+    return 'Showing this section of the product.';
+  }
+  const sentence = /^showing\b|^this is\b|^opening\b/i.test(cleaned) ? cleaned : `Showing ${cleaned}`;
+  return `${sentence.slice(0, 135)}.`;
 }
 
 export async function captionForPage(opts: {
@@ -837,8 +846,8 @@ export async function captionForPage(opts: {
     return line;
   };
 
-  const ready = accept(fallback, opts.ok);
-  if (!isLanguageModelAvailable()) return { reply: ready, demoMode: !ready };
+  const ready = accept(fallback, opts.ok) || (opts.ok ? 'Showing this section of the product.' : "I couldn't complete that step.");
+  if (!isLanguageModelAvailable()) return { reply: ready, demoMode: true };
   try {
     const prior = already.filter(Boolean).slice(-6).join(' | ') || 'none';
     const res = await completeJson(`
@@ -855,7 +864,7 @@ Return JSON only: {"reply":"..."}
     const spoken = accept(typeof res?.reply === 'string' ? res.reply : '', true);
     if (spoken) return { reply: spoken, demoMode: false };
   } catch {
-    // The prepared line still answers the step.
+    return { reply: ready, demoMode: true };
   }
   return { reply: ready, demoMode: false };
 }

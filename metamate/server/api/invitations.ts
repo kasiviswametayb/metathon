@@ -7,6 +7,56 @@ import { sendMail } from '../lib/email.ts';
 
 const router = Router();
 
+// GET /api/invitations - list active pending handoff invites for logged-in SALES/ADMIN
+router.get('/', requireRole('SALES', 'ADMIN'), (req: any, res) => {
+  const now = new Date().toISOString();
+  db().prepare("UPDATE invitations SET status = 'expired' WHERE status = 'sent' AND expires_at < ?").run(now);
+
+  const isAdmin = req.user.role === 'ADMIN';
+  const rows = db()
+    .prepare(
+      `SELECT i.id, i.meeting_id, i.user_id, i.token, i.status, i.sent_at, i.expires_at,
+              m.room_id, m.status AS meeting_status,
+              r.prospect_name, r.prospect_email,
+              a.name AS agent_name,
+              u.name AS assignee_name
+       FROM invitations i
+       JOIN meetings m ON i.meeting_id = m.id
+       LEFT JOIN requests r ON m.request_id = r.id
+       LEFT JOIN agents a ON r.agent_id = a.id
+       LEFT JOIN users u ON i.user_id = u.id
+       WHERE i.status = 'sent' AND m.status != 'ended' ${isAdmin ? '' : 'AND i.user_id = ?'}
+       ORDER BY i.sent_at DESC`
+    )
+    .all(...(isAdmin ? [] : [req.user.id])) as any[];
+
+  // Keep only the newest invite per meeting so repeated requests don't duplicate cards
+  const seenMeetings = new Set<string>();
+  const unique = rows.filter((row) => {
+    if (seenMeetings.has(row.meeting_id)) return false;
+    seenMeetings.add(row.meeting_id);
+    return true;
+  });
+
+  res.json({
+    ok: true,
+    data: unique.map((r) => ({
+      id: r.id,
+      token: r.token,
+      meetingId: r.meeting_id,
+      roomId: r.room_id,
+      status: r.status,
+      meetingStatus: r.meeting_status,
+      prospectName: r.prospect_name ?? 'Prospect',
+      prospectEmail: r.prospect_email ?? '',
+      agentName: r.agent_name ?? 'Demo Agent',
+      assigneeName: r.assignee_name ?? 'Sales',
+      sentAt: r.sent_at,
+      expiresAt: r.expires_at,
+    })),
+  });
+});
+
 // GET /api/invitations/:token - show invite details (logged-in SALES/ADMIN, no room data until accept)
 router.get('/:token', requireRole('SALES', 'ADMIN'), (req: any, res) => {
   const { token } = req.params;

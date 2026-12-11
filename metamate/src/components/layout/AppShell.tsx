@@ -1,6 +1,17 @@
-import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context';
+import { api, extractErrorMessage } from '../../lib/api';
 import { PageSkeleton } from '../ui/States';
+
+interface PendingInvite {
+  id: string;
+  token: string;
+  roomId: string;
+  prospectName: string;
+  agentName: string;
+  assigneeName: string;
+}
 
 interface NavItem {
   to: string;
@@ -20,6 +31,62 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell() {
   const { user, loading, logout, demoMode } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [invites, setInvites] = useState<PendingInvite[]>([]);
+  const [inviteError, setInviteError] = useState('');
+  const [busyToken, setBusyToken] = useState<string | null>(null);
+
+  const canHandleHandoff = user?.role === 'SALES' || user?.role === 'ADMIN';
+
+  useEffect(() => {
+    if (!canHandleHandoff) {
+      setInvites([]);
+      return;
+    }
+    let cancelled = false;
+    const loadInvites = async () => {
+      try {
+        const res = await api.get('/invitations');
+        if (!cancelled) {
+          setInvites(Array.isArray(res.data?.data) ? res.data.data : []);
+        }
+      } catch {}
+    };
+    void loadInvites();
+    const timer = window.setInterval(loadInvites, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [canHandleHandoff, user?.id]);
+
+  async function acceptInvite(inv: PendingInvite) {
+    setBusyToken(inv.token);
+    setInviteError('');
+    try {
+      const res = await api.post(`/invitations/${inv.token}/accept`);
+      const roomId = res.data?.data?.roomId ?? inv.roomId;
+      setInvites((prev) => prev.filter((item) => item.id !== inv.id));
+      navigate(`/meet/${roomId}`);
+    } catch (err) {
+      setInviteError(extractErrorMessage(err, 'Could not accept handoff invite'));
+    } finally {
+      setBusyToken(null);
+    }
+  }
+
+  async function declineInvite(inv: PendingInvite) {
+    setBusyToken(inv.token);
+    setInviteError('');
+    try {
+      await api.post(`/invitations/${inv.token}/decline`);
+      setInvites((prev) => prev.filter((item) => item.id !== inv.id));
+    } catch (err) {
+      setInviteError(extractErrorMessage(err, 'Could not decline invite'));
+    } finally {
+      setBusyToken(null);
+    }
+  }
 
   if (loading) {
     return (
@@ -101,6 +168,41 @@ export function AppShell() {
             </span>
           </div>
         </header>
+
+        {canHandleHandoff && invites.length > 0 && (
+          <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 space-y-2">
+            {inviteError && <p className="text-xs text-red-700 font-medium">{inviteError}</p>}
+            {invites.map((inv) => (
+              <div key={inv.id} className="max-w-[1120px] mx-auto flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div className="text-amber-950">
+                  <span className="font-semibold">Live teammate request:</span>{' '}
+                  <span>
+                    <strong>{inv.prospectName}</strong> is waiting in <strong>{inv.agentName}</strong>
+                    {user?.role === 'ADMIN' ? ` (assigned: ${inv.assigneeName})` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void acceptInvite(inv)}
+                    disabled={busyToken === inv.token}
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {busyToken === inv.token ? 'Joining...' : 'Accept & Join Call'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void declineInvite(inv)}
+                    disabled={busyToken === inv.token}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-medium hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <main className="flex-1 p-6 max-w-[1120px] w-full mx-auto">
           <Outlet />

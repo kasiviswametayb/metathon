@@ -130,12 +130,13 @@ async function sendHandoffInvites(meeting: any, reason: string) {
   }
 
   const { request } = getMeetingContext(meeting);
-  const invites: { id: string; userId: string }[] = [];
+  const invites: { id: string; userId: string; email: string; inviteUrl: string }[] = [];
 
   for (const u of roster) {
     const token = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const id = crypto.randomUUID();
+    const link = buildInviteUrl(token);
     db()
       .prepare('INSERT INTO invitations (id, meeting_id, user_id, token, status, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, meeting.id, u.id, token, 'sent', expiresAt);
@@ -144,11 +145,11 @@ async function sendHandoffInvites(meeting: any, reason: string) {
     await sendMail({
       to: u.email,
       subject: `MetaMate ${isOwner ? 'Booking Assigned' : 'Handoff'}: ${request?.prospect_name ?? 'Prospect'} needs a teammate`,
-      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\nCalendar status: ${u.calendar_status ?? 'available'}${isOwner ? ' (Assigned Owner)' : ''}\n\nAccept & join (valid 10 minutes): ${buildInviteUrl(token)}`,
+      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\nCalendar status: ${u.calendar_status ?? 'available'}${isOwner ? ' (Assigned Owner)' : ''}\n\nAccept & join (valid 10 minutes): ${link}`,
     });
 
     logEvent(meeting.id, 'INVITE_SENT', { userId: u.id, role: u.role, assignedOwner: isOwner });
-    invites.push({ id, userId: u.id });
+    invites.push({ id, userId: u.id, email: u.email, inviteUrl: link });
   }
 
   db().prepare("UPDATE meetings SET status = 'handoff' WHERE id = ? AND status != 'ended'").run(meeting.id);
@@ -223,7 +224,12 @@ router.get('/:roomId', (req: any, res) => {
   }
 
   const jitsiRoom = `metamate-${roomId}`;
-  const jitsiUrl = `https://meet.jit.si/${jitsiRoom}`;
+  const jitsiBase = (process.env.JITSI_BASE_URL?.trim() || 'https://meet.element.io').replace(/\/$/, '');
+  const jitsiUrl = `${jitsiBase}/${jitsiRoom}`;
+
+  const hasHumanParticipant = !!db()
+    .prepare("SELECT id FROM participants WHERE meeting_id = ? AND kind = 'HUMAN' AND left_at IS NULL")
+    .get(meeting.id);
 
   const chatMessages = getRecentChat(meeting.id).uiMessages;
 
@@ -235,6 +241,7 @@ router.get('/:roomId', (req: any, res) => {
         status: meeting.status,
         agentDisplayName: agent?.name ?? 'MetaMate Agent',
         jitsiUrl,
+        hasHumanParticipant,
         chatMessages,
       },
     });
@@ -682,12 +689,10 @@ router.post('/:roomId/invite', requireRole('ADMIN', 'SALES'), async (req: any, r
   res.json({ ok: true, data: { invites } });
 });
 
-// POST /api/meetings/:roomId/end - SALES/ADMIN ends meeting, generates & emails report
-router.post('/:roomId/end', requireRole('ADMIN', 'SALES'), async (req: any, res) => {
-  const { roomId } = req.params;
-  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
-  if (!meeting) {
-    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+async function finalizeMeeting(meeting: any, roomId: string, endedBy: string) {
+  if (meeting.status === 'ended') {
+    await stopLiveRoom(roomId);
+    return null;
   }
 
   const now = new Date().toISOString();
@@ -696,13 +701,39 @@ router.post('/:roomId/end', requireRole('ADMIN', 'SALES'), async (req: any, res)
     if (meeting.request_id) {
       db().prepare("UPDATE requests SET status = 'ended' WHERE id = ?").run(meeting.request_id);
     }
+    db().prepare("UPDATE invitations SET status = 'closed' WHERE meeting_id = ? AND status = 'sent'").run(meeting.id);
     db().prepare('UPDATE participants SET left_at = ? WHERE meeting_id = ? AND left_at IS NULL').run(now, meeting.id);
-    logEvent(meeting.id, 'MEETING_ENDED', { endedBy: req.user.id });
+    logEvent(meeting.id, 'MEETING_ENDED', { endedBy });
   });
   tx();
 
   await stopLiveRoom(roomId);
-  const { reportId, report } = await generateAndSendReport(meeting.id);
+  return generateAndSendReport(meeting.id);
+}
+
+// POST /api/meetings/:roomId/leave - prospect leaves / ends the call
+router.post('/:roomId/leave', async (req: any, res) => {
+  const { roomId } = req.params;
+  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
+  if (!meeting) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+  }
+
+  await finalizeMeeting(meeting, roomId, req.user?.id ?? 'PROSPECT');
+  res.json({ ok: true, data: { status: 'ended' } });
+});
+
+// POST /api/meetings/:roomId/end - SALES/ADMIN ends meeting, generates & emails report
+router.post('/:roomId/end', requireRole('ADMIN', 'SALES'), async (req: any, res) => {
+  const { roomId } = req.params;
+  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
+  if (!meeting) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+  }
+
+  const result = await finalizeMeeting(meeting, roomId, req.user.id);
+  const reportId = result?.reportId ?? null;
+  const report = result?.report ?? null;
 
   res.json({
     ok: true,
@@ -711,7 +742,7 @@ router.post('/:roomId/end', requireRole('ADMIN', 'SALES'), async (req: any, res)
       status: 'ended',
       reportId,
       report,
-      demoMode: !!report.demo_mode,
+      demoMode: !!report?.demo_mode,
     },
   });
 });
