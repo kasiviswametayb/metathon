@@ -46,6 +46,41 @@ router.post('/', (req, res) => {
   }
 });
 
+// Fallback instant join for a prospect request (creates room if still pending)
+router.post('/:id/join-now', (req, res) => {
+  const { id } = req.params;
+  const row = db().prepare('SELECT * FROM requests WHERE id = ?').get(id) as any;
+  if (!row) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Request not found' } });
+  }
+  if (row.status === 'ended' || row.status === 'failed') {
+    return res.status(400).json({ ok: false, error: { code: 'UNAVAILABLE', message: 'This session is no longer active' } });
+  }
+
+  if (row.room_id) {
+    return res.json({ ok: true, data: { roomId: row.room_id, meetPath: `/meet/${row.room_id}` } });
+  }
+
+  const roomId = crypto.randomUUID();
+  const meetingId = crypto.randomUUID();
+  const tx = db().transaction(() => {
+    const current = db().prepare('SELECT room_id, status FROM requests WHERE id = ?').get(id) as any;
+    if (current?.room_id) return current.room_id as string;
+
+    db().prepare('UPDATE requests SET status = ?, room_id = ? WHERE id = ?').run('scheduled', roomId, id);
+    db().prepare('INSERT INTO meetings (id, request_id, room_id, status) VALUES (?, ?, ?, ?)').run(
+      meetingId,
+      id,
+      roomId,
+      'scheduled'
+    );
+    return roomId;
+  });
+
+  const resolvedRoomId = tx();
+  res.json({ ok: true, data: { roomId: resolvedRoomId, meetPath: `/meet/${resolvedRoomId}` } });
+});
+
 // Team list (filter by status) - team only
 router.get('/', authMiddleware, requireRole('ADMIN', 'SALES', 'PRODUCT'), (req: any, res) => {
   const status = req.query.status as string | undefined;
