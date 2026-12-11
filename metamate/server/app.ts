@@ -15,6 +15,7 @@ import requestsRouter from './api/requests.ts';
 import invitationsRouter from './api/invitations.ts';
 import usersRouter from './api/users.ts';
 import analyticsRouter from './api/analytics.ts';
+import mailRouter from './api/mail.ts';
 import schedulerRouter from './api/scheduler.ts';
 
 export function createApp() {
@@ -38,7 +39,8 @@ export function createApp() {
   app.use('/api/reports', reportsRouter);
   app.use('/api/invitations', invitationsRouter);
   app.use('/api/users', usersRouter);
-  app.use('/api/analytics', analyticsRouter);
+app.use('/api/analytics', analyticsRouter);
+  app.use('/api/mail', mailRouter);
   app.use('/api/scheduler', schedulerRouter);
 
   return app;
