@@ -30,6 +30,13 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
         origin: z.string().url(),
       })
       .optional(),
+    demoCredentials: z
+      .object({
+        loginUrl: z.string().url().optional().or(z.literal('')),
+        username: z.string().min(1),
+        password: z.string().min(1),
+      })
+      .optional(),
   }).safeParse(req.body);
 
   if (!body.success) {
@@ -55,7 +62,7 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
       .prepare('INSERT INTO knowledge_sources (id, agent_id, type, origin, status) VALUES (?, ?, ?, ?, ?)')
       .run(sourceId, id, body.data.source?.type ?? 'url', origin, 'scraping');
 
-    const scrapeResult = await scrapeAndExtractForAgent(id, sourceId, origin);
+    const scrapeResult = await scrapeAndExtractForAgent(id, sourceId, origin, body.data.demoCredentials);
     const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(id) as any;
     const sources = db().prepare('SELECT * FROM knowledge_sources WHERE agent_id = ?').all(id);
 

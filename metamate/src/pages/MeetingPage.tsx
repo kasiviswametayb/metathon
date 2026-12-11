@@ -36,6 +36,7 @@ export default function MeetingPage() {
   const [showVideo, setShowVideo] = useState(false);
   const [ending, setEnding] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [tourProgress, setTourProgress] = useState<{ current: number; total: number } | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const autoStartedRef = useRef(false);
@@ -160,25 +161,52 @@ export default function MeetingPage() {
     if (!roomId || tourRunning) return;
     tourCancelledRef.current = false;
     setTourRunning(true);
+    setTourProgress(null);
 
     try {
-      for (let stepIndex = 0; stepIndex < 4; stepIndex++) {
-        if (tourCancelledRef.current) break;
-        setAsking(true);
-        const res = await api.post(`/meetings/${roomId}/walkthrough-step`, { stepIndex });
-        setAsking(false);
+      setAsking(true);
+      const planRes = await api.post(`/meetings/${roomId}/walkthrough/plan`);
+      setAsking(false);
+      if (tourCancelledRef.current) return;
 
+      const plan = planRes.data?.data;
+      if (plan?.demoMode) setDemoMode(true);
+      const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+      if (steps.length === 0) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `wt-empty-${Date.now()}`,
+            sender: 'system',
+            text: 'No product pages were found to walk through yet.',
+          },
+        ]);
+        return;
+      }
+
+      for (let i = 0; i < steps.length; i++) {
         if (tourCancelledRef.current) break;
+        setTourProgress({ current: i + 1, total: steps.length });
+        setAsking(true);
+        const res = await api.post(`/meetings/${roomId}/walkthrough/step`, { step: steps[i] });
+        setAsking(false);
+        if (tourCancelledRef.current) break;
+
         const data = res.data?.data;
         if (data?.demoMode) setDemoMode(true);
         setScreenshotTick(Date.now());
 
-        const label = data?.sectionTitle ? `${data.sectionTitle}` : `Section ${stepIndex + 1}`;
         const replyText = data?.reply || '';
+        const toolLabel = data?.tool ? String(data.tool) : 'tour';
         if (replyText) {
           setMessages((prev) => [
             ...prev,
-            { id: `wt-${stepIndex}-${Date.now()}`, sender: 'agent', text: replyText, tool: `${label} (${stepIndex + 1}/4)` },
+            {
+              id: `wt-${i}-${Date.now()}`,
+              sender: 'agent',
+              text: replyText,
+              tool: `${toolLabel} (${i + 1}/${steps.length})`,
+            },
           ]);
           await speakTextAsync(replyText);
         }
@@ -194,6 +222,7 @@ export default function MeetingPage() {
     } finally {
       setAsking(false);
       setTourRunning(false);
+      setTourProgress(null);
     }
   }
 
@@ -245,7 +274,7 @@ export default function MeetingPage() {
         ...prev,
         { id: `a-${Date.now()}`, sender: 'agent', text: replyText, tool: data?.tool },
       ]);
-      speakText(replyText);
+      void speakText(replyText);
       setScreenshotTick(Date.now());
     } catch (err) {
       const msg = extractErrorMessage(err, 'Failed to process question');
@@ -279,6 +308,7 @@ export default function MeetingPage() {
 
   async function endMeeting() {
     if (!roomId || ending) return;
+    if (tourRunning) stopGuidedWalkthrough();
     setEnding(true);
     try {
       const res = await api.post(`/meetings/${roomId}/end`);
@@ -435,7 +465,15 @@ export default function MeetingPage() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-slate-900">{agentName}</p>
-                <p className="text-xs text-slate-500">{speaking ? 'Speaking...' : asking ? 'Thinking...' : 'Ready'}</p>
+                <p className="text-xs text-slate-500">
+                  {tourRunning && tourProgress
+                    ? `Tour step ${tourProgress.current}/${tourProgress.total}...`
+                    : speaking
+                    ? 'Speaking...'
+                    : asking
+                    ? 'Thinking...'
+                    : 'Ready'}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-2">

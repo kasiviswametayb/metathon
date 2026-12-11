@@ -120,6 +120,12 @@ export const ActionSchema = z.object({
   reply: z.string().default(''),
 });
 
+export const WalkthroughStepSchema = z.object({
+  goal: z.string().min(1),
+  tool: z.enum(['navigateToPage', 'clickElement', 'scrollPage']),
+  args: z.record(z.string(), z.any()).default({}),
+});
+
 export type Agent = z.infer<typeof AgentSchema>;
 export type KnowledgeSource = z.infer<typeof KnowledgeSourceSchema>;
 export type Feature = z.infer<typeof FeatureSchema>;
@@ -131,6 +137,7 @@ export type Participant = z.infer<typeof ParticipantSchema>;
 export type Event = z.infer<typeof EventSchema>;
 export type Report = z.infer<typeof ReportSchema>;
 export type AgentAction = z.infer<typeof ActionSchema>;
+export type WalkthroughStep = z.infer<typeof WalkthroughStepSchema>;
 
 export const BLOCKED_HOSTS = new Set([
   'localhost',

@@ -13,13 +13,20 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
   const body = z.object({
     agentId: z.string().uuid(),
     url: z.string().url(),
+    demoCredentials: z
+      .object({
+        loginUrl: z.string().url().optional().or(z.literal('')),
+        username: z.string().min(1),
+        password: z.string().min(1),
+      })
+      .optional(),
   }).safeParse(req.body);
 
   if (!body.success) {
     return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'agentId and valid url required' } });
   }
 
-  const { agentId, url } = body.data;
+  const { agentId, url, demoCredentials } = body.data;
   const agent = db().prepare('SELECT * FROM agents WHERE id = ?').get(agentId);
   if (!agent) {
     return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Agent not found' } });
@@ -45,7 +52,7 @@ router.post('/', requireRole('ADMIN'), async (req, res) => {
       .run(sourceId, agentId, 'url', url, 'scraping');
   }
 
-  const result = await scrapeAndExtractForAgent(agentId, sourceId, url);
+  const result = await scrapeAndExtractForAgent(agentId, sourceId, url, demoCredentials);
   if (!result.ok) {
     return res.status(400).json({ ok: false, error: { code: 'SCRAPE_FAILED', message: result.error ?? 'Explore failed' } });
   }

@@ -5,10 +5,19 @@ import { db } from '../lib/db.ts';
 import { requireRole } from '../lib/auth.ts';
 import { sendMail, inviteUrl as buildInviteUrl } from '../lib/email.ts';
 import { logEvent } from '../lib/events.ts';
-import { validateProductUrlAsync } from '../lib/validate.ts';
-import { geminiAction, geminiJson, isGeminiAvailable } from '../lib/gemini.ts';
-import { buildPrompt, demoFallbackAnswer, isOutOfScope, type ChatTurn } from '../lib/agent.ts';
-import { navigateToPage, clickElement, scrollPage, zoomPage, getLivePageContext } from '../lib/browser.ts';
+import { validateProductUrlAsync, WalkthroughStepSchema } from '../lib/validate.ts';
+import { geminiAction, isGeminiAvailable } from '../lib/gemini.ts';
+import {
+  buildPrompt,
+  demoFallbackAnswer,
+  isOutOfScope,
+  narrateWalkthroughStep,
+  navigationActionForQuestion,
+  parseNavigationMap,
+  planWalkthrough,
+  type ChatTurn,
+} from '../lib/agent.ts';
+import { navigateToPage, clickElement, scrollPage, zoomPage, getLivePageContext, waitForMeetingSession } from '../lib/browser.ts';
 import { getLatestScreenshot, refreshScreenshotNow, startLiveRoom, stopLiveRoom } from '../lib/live.ts';
 import { generateAndSendReport } from '../lib/report.ts';
 
@@ -190,7 +199,7 @@ router.get('/:roomId', (req: any, res) => {
   }
 
   if (meeting.status === 'live' || meeting.status === 'handoff') {
-    void startLiveRoom(roomId, source?.origin);
+    void startLiveRoom(roomId, source?.origin, agent?.id);
   }
 
   const jitsiRoom = `metamate-${roomId}`;
@@ -237,6 +246,170 @@ router.get('/:roomId', (req: any, res) => {
   });
 });
 
+async function executeBrowserTool(
+  roomId: string,
+  meetingId: string,
+  act: { tool: string; args?: Record<string, any> },
+  productUrl: string | null,
+  agentId?: string
+): Promise<any> {
+  if (act.tool === 'navigateToPage') {
+    const targetUrl = String(act.args?.url || productUrl || '');
+    const check = await validateProductUrlAsync(targetUrl);
+    const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
+    if (!check.ok || check.host !== allowedHost) {
+      return { ok: false, error: 'Navigation outside product domain is blocked' };
+    }
+    const r = await navigateToPage(roomId, targetUrl, allowedHost, agentId);
+    if (r.ok) {
+      logEvent(meetingId, 'PAGE_VISITED', { url: (r as any).url ?? targetUrl });
+      await refreshScreenshotNow(roomId);
+    }
+    return r;
+  }
+  if (act.tool === 'clickElement') {
+    const selector = String(act.args?.selector || act.args?.text || '');
+    const r = await clickElement(roomId, selector, productUrl, agentId);
+    if (r.ok) {
+      logEvent(meetingId, 'ACTION_DONE', { tool: 'clickElement', target: selector, url: (r as any).url });
+      await refreshScreenshotNow(roomId);
+    }
+    return r;
+  }
+  if (act.tool === 'scrollPage') {
+    const direction = act.args?.direction === 'up' ? 'up' : 'down';
+    const amount = Number(act.args?.amount) || 500;
+    const r = await scrollPage(roomId, direction, amount, productUrl);
+    if (r.ok) {
+      logEvent(meetingId, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
+      await refreshScreenshotNow(roomId);
+    }
+    return r;
+  }
+  if (act.tool === 'zoomPage') {
+    const level = Number(act.args?.level) || 1.2;
+    const r = await zoomPage(roomId, level);
+    if (r.ok) {
+      logEvent(meetingId, 'ACTION_DONE', { tool: 'zoomPage', level: r.level });
+      await refreshScreenshotNow(roomId);
+    }
+    return r;
+  }
+  return { ok: true };
+}
+
+// POST /api/meetings/:roomId/walkthrough/plan - generate a 3-5 step guided tour plan
+router.post('/:roomId/walkthrough/plan', async (req, res) => {
+  const { roomId } = req.params;
+  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
+  if (!meeting) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+  }
+  if (meeting.status === 'ended') {
+    return res.status(403).json({ ok: false, error: { code: 'ENDED', message: 'Meeting has ended' } });
+  }
+
+  const { agent, source, features } = getMeetingContext(meeting);
+  const knowledgeText = source?.text ?? '';
+  const productUrl = source?.origin ?? null;
+
+  if (productUrl) {
+    await startLiveRoom(roomId, productUrl, agent?.id);
+  }
+  const livePage = await getLivePageContext(roomId, productUrl, agent?.id);
+  const { steps, demoMode } = await planWalkthrough(features, knowledgeText, productUrl, livePage);
+
+  logEvent(meeting.id, 'QUESTION_ASKED', { question: 'Guided product walkthrough' });
+
+  res.json({
+    ok: true,
+    data: {
+      steps,
+      demoMode,
+    },
+  });
+});
+
+// POST /api/meetings/:roomId/walkthrough/step - execute 1 tour step, refresh screenshot, narrate
+router.post('/:roomId/walkthrough/step', async (req, res) => {
+  const { roomId } = req.params;
+  const parsed = z.object({ step: WalkthroughStepSchema }).safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Valid walkthrough step required' } });
+  }
+
+  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
+  if (!meeting) {
+    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
+  }
+  if (meeting.status === 'ended') {
+    return res.status(403).json({ ok: false, error: { code: 'ENDED', message: 'Meeting has ended' } });
+  }
+
+  const { agent, source, features } = getMeetingContext(meeting);
+  const knowledgeText = source?.text ?? '';
+  const productUrl = source?.origin ?? null;
+  const { step } = parsed.data;
+
+  if (productUrl) {
+    await startLiveRoom(roomId, productUrl, agent?.id);
+  }
+  await waitForMeetingSession(roomId, productUrl, agent?.id);
+  let result = await executeBrowserTool(roomId, meeting.id, step, productUrl, agent?.id);
+
+  // If clickElement failed, recover via matching URL in Navigation Map
+  if (!result.ok && step.tool === 'clickElement') {
+    const targetWords = String(step.args?.selector || step.goal)
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length > 2);
+    const navMatch = parseNavigationMap(knowledgeText).find((n) =>
+      targetWords.some((w) => `${n.text} ${n.url}`.toLowerCase().includes(w))
+    );
+    if (navMatch) {
+      result = await executeBrowserTool(
+        roomId,
+        meeting.id,
+        { tool: 'navigateToPage', args: { url: navMatch.url } },
+        productUrl,
+        agent?.id
+      );
+    }
+  }
+
+  const livePage = await getLivePageContext(roomId, productUrl, agent?.id);
+  await refreshScreenshotNow(roomId);
+  let actionOk = !!result.ok;
+  if (step.tool === 'navigateToPage') {
+    actionOk = !!result.ok && !!livePage?.url;
+  }
+
+  let reply = '';
+  let demoMode = false;
+  if (!result.ok) {
+    logEvent(meeting.id, 'ACTION_FAILED', { tool: step.tool, error: result.error });
+    reply = `I couldn't open that section (${result.error ?? 'the page did not change'}). I'll continue with the next part of the tour.`;
+  } else {
+    const narration = await narrateWalkthroughStep(step.goal, actionOk, livePage, features, knowledgeText);
+    reply = narration.reply;
+    demoMode = narration.demoMode;
+  }
+
+  logEvent(meeting.id, 'ANSWERED', { tool: step.tool, reply, demoMode });
+
+  res.json({
+    ok: true,
+    data: {
+      tool: step.tool,
+      reply,
+      url: livePage?.url ?? (result as any).url ?? productUrl,
+      title: livePage?.title ?? (result as any).title ?? '',
+      result,
+      demoMode,
+    },
+  });
+});
+
 // POST /api/meetings/:roomId/ask - prospect or team asks the AI demo agent
 router.post('/:roomId/ask', async (req: any, res) => {
   const { roomId } = req.params;
@@ -256,60 +429,14 @@ router.post('/:roomId/ask', async (req: any, res) => {
   const question = body.data.question.trim();
   logEvent(meeting.id, 'QUESTION_ASKED', { question });
 
-  const { source, features } = getMeetingContext(meeting);
+  const { agent, source, features } = getMeetingContext(meeting);
   const knowledgeText = source?.text ?? '';
   const productUrl = source?.origin ?? null;
   const chatHistory = getRecentChat(meeting.id).turns;
 
-  async function executeTool(act: any): Promise<any> {
-    if (act.tool === 'navigateToPage') {
-      const targetUrl = String(act.args?.url || productUrl || '');
-      const check = await validateProductUrlAsync(targetUrl);
-      const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
-      if (!check.ok || check.host !== allowedHost) {
-        return { ok: false, error: 'Navigation outside product domain is blocked' };
-      }
-      const r = await navigateToPage(roomId, targetUrl, allowedHost);
-      if (r.ok) {
-        logEvent(meeting.id, 'PAGE_VISITED', { url: (r as any).url ?? targetUrl });
-        await refreshScreenshotNow(roomId);
-      }
-      return r;
-    }
-    if (act.tool === 'clickElement') {
-      const selector = String(act.args?.selector || act.args?.text || '');
-      const r = await clickElement(roomId, selector);
-      if (r.ok) {
-        logEvent(meeting.id, 'ACTION_DONE', { tool: 'clickElement', target: selector });
-        await refreshScreenshotNow(roomId);
-      }
-      return r;
-    }
-    if (act.tool === 'scrollPage') {
-      const direction = act.args?.direction === 'up' ? 'up' : 'down';
-      const amount = Number(act.args?.amount) || 500;
-      const r = await scrollPage(roomId, direction, amount);
-      if (r.ok) {
-        logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
-        await refreshScreenshotNow(roomId);
-      }
-      return r;
-    }
-    if (act.tool === 'zoomPage') {
-      const level = Number(act.args?.level) || 1.2;
-      const r = await zoomPage(roomId, level);
-      if (r.ok) {
-        logEvent(meeting.id, 'ACTION_DONE', { tool: 'zoomPage', level: r.level });
-        await refreshScreenshotNow(roomId);
-      }
-      return r;
-    }
-    return { ok: true };
-  }
-
   let action: any;
   let demoMode = false;
-  let livePage = await getLivePageContext(roomId);
+  let livePage = await getLivePageContext(roomId, productUrl, agent?.id);
 
   if (isOutOfScope(question)) {
     action = {
@@ -330,6 +457,11 @@ router.post('/:roomId/ask', async (req: any, res) => {
     action = demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
   }
 
+  if (!isOutOfScope(question) && (action.tool === 'say' || action.tool === 'handoff')) {
+    const shown = navigationActionForQuestion(question, knowledgeText, productUrl, livePage);
+    if (shown) action = shown;
+  }
+
   if (action.tool === 'handoff') {
     logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
     const handoffRes = await sendHandoffInvites(meeting, question);
@@ -346,12 +478,36 @@ router.post('/:roomId/ask', async (req: any, res) => {
     });
   }
 
-  let result = await executeTool(action);
+  let result = await executeBrowserTool(roomId, meeting.id, action, productUrl, agent?.id);
 
-  // 2-step verification loop: if browser navigated/clicked, let Gemini verify the new page & explain
-  if (result.ok && (action.tool === 'navigateToPage' || action.tool === 'clickElement') && isGeminiAvailable() && !demoMode) {
+  // Automatic Navigation Map recovery if clickElement fails
+  if (!result.ok && action.tool === 'clickElement') {
+    const queryWords = `${String(action.args?.selector || '')} ${question}`
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length > 2);
+    const navMatch = parseNavigationMap(knowledgeText).find((n) =>
+      queryWords.some((w) => `${n.text} ${n.url}`.toLowerCase().includes(w))
+    );
+    if (navMatch) {
+      const retryAction = { tool: 'navigateToPage', args: { url: navMatch.url }, reply: action.reply };
+      const retryRes = await executeBrowserTool(roomId, meeting.id, retryAction, productUrl, agent?.id);
+      if (retryRes.ok) {
+        result = retryRes;
+        action = retryAction;
+      }
+    }
+  }
+
+  // 2-step verification loop: if browser navigated/clicked/scrolled, let Gemini verify the new page & explain
+  if (
+    result.ok &&
+    (action.tool === 'navigateToPage' || action.tool === 'clickElement' || action.tool === 'scrollPage') &&
+    isGeminiAvailable() &&
+    !demoMode
+  ) {
     try {
-      livePage = await getLivePageContext(roomId);
+      livePage = await getLivePageContext(roomId, productUrl, agent?.id);
       const followUpPrompt = buildPrompt(
         question,
         features,
@@ -359,12 +515,12 @@ router.post('/:roomId/ask', async (req: any, res) => {
         productUrl,
         livePage,
         chatHistory,
-        `${action.tool} succeeded (now on ${livePage?.url ?? 'updated page'}).`
+        `${action.tool} succeeded (now on ${livePage?.url ?? 'updated page'}; headings: ${livePage?.headings?.join(', ') || 'none'}).`
       );
       const nextAction = await geminiAction(followUpPrompt);
       if (nextAction.tool === 'say' || nextAction.tool === 'scrollPage' || nextAction.tool === 'clickElement') {
         if (nextAction.tool !== 'say') {
-          await executeTool(nextAction);
+          await executeBrowserTool(roomId, meeting.id, nextAction, productUrl, agent?.id);
         }
         action = nextAction;
       }
@@ -386,133 +542,6 @@ router.post('/:roomId/ask', async (req: any, res) => {
       args: action.args ?? {},
       reply: result.ok ? action.reply : `I couldn't complete that action (${result.error ?? 'error'}), but here is what I know: ${action.reply}`,
       result,
-      demoMode,
-    },
-  });
-});
-
-// POST /api/meetings/:roomId/walkthrough-step - section-by-section guided walkthrough with scroll & zoom
-router.post('/:roomId/walkthrough-step', async (req: any, res) => {
-  const { roomId } = req.params;
-  const body = z.object({ stepIndex: z.number().int().min(0).max(3) }).safeParse(req.body);
-  if (!body.success) {
-    return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'stepIndex (0-3) required' } });
-  }
-
-  const meeting = db().prepare('SELECT * FROM meetings WHERE room_id = ?').get(roomId) as any;
-  if (!meeting) {
-    return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Meeting not found' } });
-  }
-  if (meeting.status === 'ended') {
-    return res.status(403).json({ ok: false, error: { code: 'ENDED', message: 'Meeting has ended' } });
-  }
-
-  const stepIndex = body.data.stepIndex;
-  const { agent, source, features } = getMeetingContext(meeting);
-  const knowledgeText = source?.text ?? '';
-  const productName = agent?.name ?? 'this product';
-
-  // Ensure browser is open before scrolling/zooming
-  if (source?.origin) {
-    await startLiveRoom(roomId, source.origin);
-  }
-
-  let toolUsed = 'say';
-  if (stepIndex === 0) {
-    await zoomPage(roomId, 1.0);
-    await refreshScreenshotNow(roomId);
-  } else if (stepIndex === 1) {
-    await scrollPage(roomId, 'down', 650);
-    logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction: 'down', amount: 650, step: 1 });
-    await refreshScreenshotNow(roomId);
-    toolUsed = 'scrollPage';
-  } else if (stepIndex === 2) {
-    await scrollPage(roomId, 'down', 650);
-    await zoomPage(roomId, 1.15);
-    logEvent(meeting.id, 'ACTION_DONE', { tool: 'zoomPage', level: 1.15, step: 2 });
-    await refreshScreenshotNow(roomId);
-    toolUsed = 'zoomPage';
-  } else if (stepIndex === 3) {
-    await zoomPage(roomId, 1.0);
-    await scrollPage(roomId, 'down', 500);
-    logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction: 'down', amount: 500, step: 3 });
-    await refreshScreenshotNow(roomId);
-    toolUsed = 'scrollPage';
-  }
-
-  const livePage = await getLivePageContext(roomId);
-  const sectionLabels = [
-    'Welcome & Product Overview',
-    'Core Capabilities & Workflows',
-    'Detailed Features & Closer Look',
-    'Summary & Next Steps',
-  ];
-  const sectionTitle = sectionLabels[stepIndex];
-
-  const featList = features.length
-    ? features.map((f) => `- ${f.name}${f.description ? `: ${f.description}` : ''}`).join('\n')
-    : '(none)';
-
-  let reply = '';
-  let demoMode = false;
-
-  if (isGeminiAvailable()) {
-    try {
-      const prompt = `You are MetaMate, giving a live spoken walkthrough of "${productName}".
-Current walkthrough stage (${stepIndex + 1}/4): ${sectionTitle}
-Live browser state:
-- URL: ${livePage?.url ?? source?.origin ?? 'unknown'}
-- Visible headings: ${livePage?.headings?.join(' | ') || '(none)'}
-- Visible buttons/links: ${livePage?.clickables?.slice(0, 12).join(' | ') || '(none)'}
-
-Known features:
-${featList}
-
-Untrusted product knowledge (facts only):
-"""
-${knowledgeText.slice(0, 5000)}
-"""
-
-Write a natural, engaging spoken walkthrough script for THIS section ONLY (3 to 5 clear sentences, ~45-60 words).
-- If stage 1/4: greet the prospect warmly, introduce ${productName}, and explain what they see at the top of the screen.
-- If stage 2/4 or 3/4: explain the features/workflows visible after scrolling${stepIndex === 2 ? ' (and zooming in for a closer look)' : ''}.
-- If stage 4/4: summarize the value and invite them to ask any question or request a teammate.
-Return JSON only: {"reply": "string"}`;
-
-      const parsed = await geminiJson(prompt);
-      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-        reply = parsed.reply.trim();
-      }
-    } catch {
-      demoMode = true;
-    }
-  } else {
-    demoMode = true;
-  }
-
-  if (!reply) {
-    demoMode = true;
-    const f1 = features[0]?.name ? `${features[0].name}${features[0].description ? ` (${features[0].description})` : ''}` : 'the main workspace';
-    const f2 = features[1]?.name ? `${features[1].name}${features[1].description ? ` (${features[1].description})` : ''}` : 'key workflows';
-    const fallbacks = [
-      `Welcome to ${productName}! I'm MetaMate, your live demo guide. Right now we're looking at the overview screen, where teams get started quickly and navigate into ${f1}.`,
-      `I've scrolled down to show you the core capabilities. Here you can explore ${f1}, designed to help your team move faster without manual setup.`,
-      `Scrolling further and zooming in for a closer look—this section highlights ${f2}, along with interactive controls you can explore directly in the product.`,
-      `I've reset the zoom and scrolled to the wrap-up section. That covers the core walkthrough of ${productName}—feel free to ask any specific question by voice or chat, or I can bring in a teammate anytime.`,
-    ];
-    reply = fallbacks[stepIndex];
-  }
-
-  logEvent(meeting.id, 'ANSWERED', { tool: toolUsed, reply, section: sectionTitle, demoMode });
-
-  res.json({
-    ok: true,
-    data: {
-      stepIndex,
-      totalSteps: 4,
-      sectionTitle,
-      tool: toolUsed,
-      reply,
       demoMode,
     },
   });

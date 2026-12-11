@@ -8,7 +8,7 @@ interface LiveState {
 
 const liveRooms = new Map<string, LiveState>();
 
-export async function startLiveRoom(roomId: string, productUrl?: string | null) {
+export async function startLiveRoom(roomId: string, productUrl?: string | null, agentId?: string) {
   let state = liveRooms.get(roomId);
   if (!state) {
     state = { latestPng: null, timer: null, capturing: false };
@@ -16,7 +16,7 @@ export async function startLiveRoom(roomId: string, productUrl?: string | null) 
   }
 
   if (productUrl) {
-    const openRes = await ensureMeetingPage(roomId, productUrl);
+    const openRes = await ensureMeetingPage(roomId, productUrl, agentId);
     if (openRes.ok) {
       const first = await captureScreenshot(roomId);
       if (first.ok && first.buffer) {

@@ -6,6 +6,10 @@ import { useAuth } from '../context/auth-context';
 export default function NewAgentPage() {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [showLogin, setShowLogin] = useState(false);
+  const [loginUrl, setLoginUrl] = useState('');
+  const [demoUsername, setDemoUsername] = useState('');
+  const [demoPassword, setDemoPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { setDemoMode } = useAuth();
@@ -16,10 +20,18 @@ export default function NewAgentPage() {
     setError('');
     setLoading(true);
     try {
-      const res = await api.post('/agents', {
+      const payload: Record<string, unknown> = {
         name,
         source: { type: 'url', origin: url },
-      });
+      };
+      if (showLogin && demoUsername.trim() && demoPassword) {
+        payload.demoCredentials = {
+          loginUrl: loginUrl.trim() || undefined,
+          username: demoUsername.trim(),
+          password: demoPassword,
+        };
+      }
+      const res = await api.post('/agents', payload);
       if (res.data?.data?.demoMode) {
         setDemoMode(true);
       }
@@ -68,6 +80,56 @@ export default function NewAgentPage() {
             onChange={(e) => setUrl(e.target.value)}
           />
         </div>
+
+        <div className="border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowLogin((v) => !v)}
+            className="text-xs font-medium text-blue-600 hover:underline"
+          >
+            {showLogin ? '− Hide optional demo login' : '+ Product has a static login / admin page (optional)'}
+          </button>
+
+          {showLogin && (
+            <div className="mt-3 space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <p className="text-xs text-slate-600">
+                Use test-only demo credentials. Held in server memory for scraping & live walkthrough (never stored in the database).
+              </p>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Admin / Login page URL (optional)</label>
+                <input
+                  type="url"
+                  className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="https://example.com/admin/login"
+                  value={loginUrl}
+                  onChange={(e) => setLoginUrl(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Demo username / email</label>
+                  <input
+                    className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="seller@demo.com"
+                    value={demoUsername}
+                    onChange={(e) => setDemoUsername(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Demo password</label>
+                  <input
+                    type="password"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="••••••••"
+                    value={demoPassword}
+                    onChange={(e) => setDemoPassword(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
         <button
           type="submit"
           disabled={loading}
