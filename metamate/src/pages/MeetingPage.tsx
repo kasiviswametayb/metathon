@@ -23,6 +23,7 @@ export default function MeetingPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
+  const [tourRunning, setTourRunning] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -32,12 +33,13 @@ export default function MeetingPage() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [handoffActive, setHandoffActive] = useState(false);
   const [assignedOwner, setAssignedOwner] = useState<{ name: string; calendar_status?: string } | null>(null);
-  const [events, setEvents] = useState<any[]>([]);
-  const [participants, setParticipants] = useState<any[]>([]);
+  const [showVideo, setShowVideo] = useState(false);
   const [ending, setEnding] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const recognitionRef = useRef<any>(null);
+  const autoStartedRef = useRef(false);
+  const tourCancelledRef = useRef(false);
 
   const isTeam = !!user;
   const canControl = user?.role === 'ADMIN' || user?.role === 'SALES';
@@ -53,17 +55,21 @@ export default function MeetingPage() {
       const status = data?.status ?? data?.meeting?.status;
       if (status === 'handoff') setHandoffActive(true);
       if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
-      if (data?.participants) setParticipants(data.participants);
+      const restored = Array.isArray(data?.chatMessages) ? data.chatMessages : [];
       setMessages((prev) => {
         if (prev.length > 0) return prev;
         const welcome: ChatMessage = {
           id: 'welcome',
           sender: 'agent',
-          text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Ask me anything about the product.`,
+          text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Let me walk you through the product.`,
         };
-        const restored = Array.isArray(data?.chatMessages) ? data.chatMessages : [];
         return restored.length > 0 ? restored : [welcome];
       });
+
+      if (restored.length === 0 && status !== 'ended' && !autoStartedRef.current) {
+        autoStartedRef.current = true;
+        void startGuidedWalkthrough();
+      }
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to join meeting room'));
     } finally {
@@ -108,24 +114,6 @@ export default function MeetingPage() {
     };
   }, [roomId, !!roomData, screenshotTick]);
 
-  // Poll events & participants in team view
-  useEffect(() => {
-    if (!roomId || !isTeam || !roomData) return;
-    const poll = async () => {
-      try {
-        const [evRes, pRes] = await Promise.all([
-          api.get(`/meetings/${roomId}/events`),
-          api.get(`/meetings/${roomId}/participants`),
-        ]);
-        setEvents(evRes.data?.data ?? []);
-        setParticipants(pRes.data?.data ?? []);
-      } catch {}
-    };
-    void poll();
-    const timer = window.setInterval(poll, 3000);
-    return () => window.clearInterval(timer);
-  }, [roomId, isTeam, !!roomData]);
-
   function speakText(text: string) {
     if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
@@ -134,6 +122,79 @@ export default function MeetingPage() {
     utter.onend = () => setSpeaking(false);
     utter.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utter);
+  }
+
+  function speakTextAsync(text: string): Promise<void> {
+    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return new Promise((resolve) => setTimeout(resolve, 2500));
+    }
+    return new Promise((resolve) => {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        setSpeaking(false);
+        resolve();
+      };
+      utter.onstart = () => setSpeaking(true);
+      utter.onend = finish;
+      utter.onerror = finish;
+      window.speechSynthesis.speak(utter);
+      // Safety fallback in case browser speech engine stalls
+      window.setTimeout(finish, 28000);
+    });
+  }
+
+  function stopGuidedWalkthrough() {
+    tourCancelledRef.current = true;
+    setTourRunning(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeaking(false);
+  }
+
+  async function startGuidedWalkthrough() {
+    if (!roomId || tourRunning) return;
+    tourCancelledRef.current = false;
+    setTourRunning(true);
+
+    try {
+      for (let stepIndex = 0; stepIndex < 4; stepIndex++) {
+        if (tourCancelledRef.current) break;
+        setAsking(true);
+        const res = await api.post(`/meetings/${roomId}/walkthrough-step`, { stepIndex });
+        setAsking(false);
+
+        if (tourCancelledRef.current) break;
+        const data = res.data?.data;
+        if (data?.demoMode) setDemoMode(true);
+        setScreenshotTick(Date.now());
+
+        const label = data?.sectionTitle ? `${data.sectionTitle}` : `Section ${stepIndex + 1}`;
+        const replyText = data?.reply || '';
+        if (replyText) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `wt-${stepIndex}-${Date.now()}`, sender: 'agent', text: replyText, tool: `${label} (${stepIndex + 1}/4)` },
+          ]);
+          await speakTextAsync(replyText);
+        }
+      }
+    } catch (err) {
+      setAsking(false);
+      if (!tourCancelledRef.current) {
+        setMessages((prev) => [
+          ...prev,
+          { id: `wte-${Date.now()}`, sender: 'system', text: extractErrorMessage(err, 'Walkthrough interrupted') },
+        ]);
+      }
+    } finally {
+      setAsking(false);
+      setTourRunning(false);
+    }
   }
 
   function startVoiceInput() {
@@ -161,12 +222,15 @@ export default function MeetingPage() {
     rec.start();
   }
 
-  async function sendQuestion(overrideText?: string) {
+  async function sendQuestion(overrideText?: string, silentPrompt = false) {
     const q = (overrideText ?? question).trim();
     if (!q || !roomId || asking) return;
+    if (tourRunning) stopGuidedWalkthrough();
     if (!overrideText) setQuestion('');
 
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, sender: 'prospect', text: q }]);
+    if (!silentPrompt) {
+      setMessages((prev) => [...prev, { id: `u-${Date.now()}`, sender: 'prospect', text: q }]);
+    }
     setAsking(true);
 
     try {
@@ -254,8 +318,7 @@ export default function MeetingPage() {
   const status = roomData?.status ?? roomData?.meeting?.status ?? 'live';
   const agentName = roomData?.agentDisplayName ?? roomData?.agent?.name ?? 'MetaMate Agent';
   const jitsiUrl = roomData?.jitsiUrl ?? `https://meet.jit.si/metamate-${roomId}`;
-  const features = roomData?.features ?? [];
-  const knowledgeText = roomData?.knowledge?.text ?? '';
+  const jitsiDisplayName = encodeURIComponent(user?.name ?? 'Guest');
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -278,6 +341,17 @@ export default function MeetingPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowVideo((v) => !v)}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+              showVideo
+                ? 'bg-blue-50 border-blue-300 text-blue-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {showVideo ? 'Hide video' : 'Video call'}
+          </button>
           {isTeam && (
             <Link to="/requests" className="text-xs text-slate-600 hover:text-slate-900 px-2 py-1">
               Dashboard
@@ -320,29 +394,13 @@ export default function MeetingPage() {
         </div>
       )}
 
-      {/* 3-Column Meeting Workspace: Left Jitsi | Center Live Product View | Right Chat & Voice */}
+      {/* Single Clean Meeting Room: Live Product Walkthrough + AI Guide & Chat */}
       <div className="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-[1440px] w-full mx-auto">
-        {/* Left: Jitsi Video */}
-        <section className="lg:col-span-3 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[380px]">
+        {/* Left/Center: Live Product View */}
+        <section className="lg:col-span-8 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[520px]">
           <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Video Room</h2>
-            <a href={jitsiUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">
-              Open tab ↗
-            </a>
-          </div>
-          <iframe
-            src={`${jitsiUrl}#config.prejoinPageEnabled=false`}
-            title="Jitsi Video"
-            allow="camera; microphone; fullscreen; display-capture"
-            className="flex-1 w-full min-h-[320px] border-0"
-          />
-        </section>
-
-        {/* Center: Live Product View */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[380px]">
-          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Live Product View</h2>
-            <span className="text-xs text-emerald-600 font-medium">● 1s live feed</span>
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Live Product Walkthrough</h2>
+            <span className="text-xs text-emerald-600 font-medium">● Live</span>
           </div>
           <div className="flex-1 bg-slate-900 flex items-center justify-center p-2 relative overflow-hidden">
             {displayedScreenshotSrc && (
@@ -354,17 +412,17 @@ export default function MeetingPage() {
             )}
             {!hasScreenshot && (
               <div className="text-center p-6 space-y-2">
-                <p className="text-sm text-slate-300 font-medium">Product browser starting up...</p>
+                <p className="text-sm text-slate-300 font-medium">Preparing live product view...</p>
                 <p className="text-xs text-slate-400">
-                  Ask a question or request a walkthrough to see live navigation here.
+                  MetaMate is loading the product so you can see the walkthrough here.
                 </p>
               </div>
             )}
           </div>
         </section>
 
-        {/* Right: Avatar, Chat & Voice */}
-        <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[380px]">
+        {/* Right: AI Guide, Optional Video & Chat */}
+        <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[520px]">
           {/* Avatar Panel */}
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
             <div className="flex items-center gap-3">
@@ -381,14 +439,24 @@ export default function MeetingPage() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void sendQuestion('Give me a quick guided walkthrough of the main product features.')}
-                disabled={asking || status === 'ended'}
-                className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium hover:bg-blue-100 disabled:opacity-50"
-              >
-                Guided tour
-              </button>
+              {tourRunning ? (
+                <button
+                  type="button"
+                  onClick={stopGuidedWalkthrough}
+                  className="px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-xs font-medium hover:bg-amber-100"
+                >
+                  Stop tour
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void startGuidedWalkthrough()}
+                  disabled={asking || status === 'ended'}
+                  className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium hover:bg-blue-100 disabled:opacity-50"
+                >
+                  Guided tour
+                </button>
+              )}
               <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
                 <input
                   type="checkbox"
@@ -400,8 +468,20 @@ export default function MeetingPage() {
             </div>
           </div>
 
+          {/* Optional Embedded Video (only when toggled on) */}
+          {showVideo && (
+            <div className="border-b border-slate-200 bg-slate-900">
+              <iframe
+                src={`${jitsiUrl}#config.prejoinPageEnabled=false&userInfo.displayName="${jitsiDisplayName}"`}
+                title="Video Call"
+                allow="camera; microphone; fullscreen; display-capture"
+                className="w-full h-44 border-0"
+              />
+            </div>
+          )}
+
           {/* Chat Feed */}
-          <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[360px]">
+          <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[420px]">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -456,58 +536,6 @@ export default function MeetingPage() {
           </div>
         </section>
       </div>
-
-      {/* Team-Only Panel (never shown to prospects) */}
-      {isTeam && (
-        <div className="px-4 pb-6 max-w-[1440px] w-full mx-auto grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
-              Participants ({participants.length})
-            </h3>
-            <ul className="space-y-1.5 text-sm">
-              {participants.map((p) => (
-                <li key={p.id} className="flex justify-between items-center">
-                  <span className="font-medium text-slate-800">
-                    {p.kind} {p.user_name ? `· ${p.user_name}` : ''}
-                  </span>
-                  <StatusBadge status={p.left_at ? 'ended' : 'live'} />
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
-              Agent Knowledge & Features ({features.length})
-            </h3>
-            <ul className="space-y-1 text-xs text-slate-700 max-h-36 overflow-y-auto">
-              {features.map((f: any) => (
-                <li key={f.id}>
-                  <strong>{f.name}</strong>
-                  {f.description ? ` — ${f.description}` : ''}
-                </li>
-              ))}
-            </ul>
-            {knowledgeText && (
-              <p className="text-[11px] text-slate-500 mt-2 line-clamp-3">{knowledgeText}</p>
-            )}
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
-              Event Timeline ({events.length})
-            </h3>
-            <ul className="space-y-1 text-xs text-slate-700 max-h-40 overflow-y-auto">
-              {events.map((ev) => (
-                <li key={ev.id} className="flex justify-between gap-2">
-                  <span className="font-mono font-medium">{ev.type}</span>
-                  <span className="text-slate-400 truncate">{ev.ts}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

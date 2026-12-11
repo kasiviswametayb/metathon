@@ -59,16 +59,17 @@ ${truncatedKnowledge}
 """
 
 Rules:
-- Reply with JSON only: {"tool":"navigateToPage | clickElement | scrollPage | say | handoff","args":{},"reply":"..."}
+- Reply with JSON only: {"tool":"navigateToPage | clickElement | scrollPage | zoomPage | say | handoff","args":{},"reply":"..."}
 - Available tools:
   - navigateToPage: args {"url": "https://..."} (same domain as product URL only)
   - clickElement: args {"selector": "exact visible button/link text or css selector"}
   - scrollPage: args {"direction": "down" | "up", "amount": 500}
+  - zoomPage: args {"level": 1.25} (use 1.2-1.4 to zoom in on a section, or 1.0 to reset)
   - say: args {}, answer using ONLY the known features, live page, and product knowledge above
   - handoff: args {}, use if the question asks about pricing, custom setups, enterprise contracts, security reviews, or information not found in the knowledge above
 - When the prospect asks to see or walk through something and a matching button/link is in "Visible clickable buttons/links", prefer clicking it so the live screen updates!
 - Do NOT invent features or facts not present in the knowledge above.
-- Keep your spoken reply concise and conversational (1-3 sentences).
+- Keep your spoken reply clear, engaging, and informative (2-4 sentences).
 ${actionNote}
 Prospect question: ${question}
 `;

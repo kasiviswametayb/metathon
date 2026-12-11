@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, extractErrorMessage } from '../lib/api';
 
 interface PublicAgent {
@@ -9,6 +9,7 @@ interface PublicAgent {
 }
 
 export default function RequestDemoPage() {
+  const navigate = useNavigate();
   const [agents, setAgents] = useState<PublicAgent[]>([]);
   const [prospectName, setProspectName] = useState('');
   const [prospectEmail, setProspectEmail] = useState('');
@@ -17,6 +18,8 @@ export default function RequestDemoPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [createdRequestId, setCreatedRequestId] = useState<string | null>(null);
+  const [joiningNow, setJoiningNow] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -36,17 +39,34 @@ export default function RequestDemoPage() {
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/requests', {
+      const res = await api.post('/requests', {
         prospect_name: prospectName,
         prospect_email: prospectEmail,
         agent_id: agentId,
         preferred_time: preferredTime,
       });
+      setCreatedRequestId(res.data?.data?.id ?? null);
       setSubmitted(true);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to submit request'));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleJoinNow() {
+    if (!createdRequestId || joiningNow) return;
+    setError('');
+    setJoiningNow(true);
+    try {
+      const res = await api.post(`/requests/${createdRequestId}/join-now`);
+      const meetPath = res.data?.data?.meetPath;
+      if (meetPath) {
+        navigate(meetPath);
+      }
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Unable to open meeting room'));
+      setJoiningNow(false);
     }
   }
 
@@ -64,21 +84,43 @@ export default function RequestDemoPage() {
         </div>
 
         {submitted ? (
-          <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-6 space-y-3 text-center">
-            <h2 className="text-lg font-semibold text-emerald-900">Request received</h2>
+          <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-6 space-y-4 text-center">
+            <h2 className="text-lg font-semibold text-emerald-900">Your session is confirmed</h2>
             <p className="text-sm text-emerald-800">
-              We&apos;ll email your private room link to <strong>{prospectEmail}</strong> within 5 minutes.
+              We&apos;ve queued your private meeting link for <strong>{prospectEmail}</strong>. It will arrive within 5 minutes.
             </p>
-            <button
-              onClick={() => {
-                setSubmitted(false);
-                setProspectName('');
-                setProspectEmail('');
-              }}
-              className="mt-2 px-4 py-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-sm font-medium hover:bg-emerald-100"
-            >
-              Submit another request
-            </button>
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-2.5 rounded-lg">{error}</div>
+            )}
+            <div className="pt-2 border-t border-emerald-200 space-y-2.5">
+              <p className="text-xs text-emerald-800">
+                Haven&apos;t received the meeting link yet, or ready to start right away?
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {createdRequestId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleJoinNow()}
+                    disabled={joiningNow}
+                    className="px-5 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
+                  >
+                    {joiningNow ? 'Opening meeting room...' : 'Join Now'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmitted(false);
+                    setCreatedRequestId(null);
+                    setProspectName('');
+                    setProspectEmail('');
+                  }}
+                  className="px-4 py-2.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-sm font-medium hover:bg-emerald-100"
+                >
+                  Submit another request
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
           <>
