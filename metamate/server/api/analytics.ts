@@ -12,6 +12,9 @@ router.get('/summary', requireRole('SALES', 'PRODUCT', 'ADMIN'), (_req, res) => 
   const handoffs = (
     db().prepare("SELECT COUNT(*) AS c FROM events WHERE type = 'HANDOFF_REQUESTED'").get() as { c: number }
   ).c;
+  const handoffMeetings = (
+    db().prepare("SELECT COUNT(DISTINCT meeting_id) AS c FROM events WHERE type = 'HANDOFF_REQUESTED'").get() as { c: number }
+  ).c;
 
   const questionRows = db()
     .prepare("SELECT payload_json FROM events WHERE type = 'QUESTION_ASKED' ORDER BY ts DESC LIMIT 100")
@@ -50,7 +53,7 @@ router.get('/summary', requireRole('SALES', 'PRODUCT', 'ADMIN'), (_req, res) => 
       totalRequests,
       totalEvents,
       handoffs,
-      handoffRate: totalMeetings ? Math.round((handoffs / totalMeetings) * 1000) / 10 : 0,
+      handoffRate: totalMeetings ? Math.min(100, Math.round((handoffMeetings / totalMeetings) * 1000) / 10) : 0,
       topQuestions,
       confusionPoints,
     },

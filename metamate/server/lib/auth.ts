@@ -70,7 +70,7 @@ export interface AuthUser {
 export function getUserById(id: string): AuthUser | null {
   const row = db().prepare('SELECT id, name, email, role FROM users WHERE id = ?').get(id);
   if (!row) return null;
-  return row as AuthUser;
+  return row as unknown as AuthUser;
 }
 
 export function getUserByEmail(email: string): (AuthUser & { password_hash: string }) | null {
@@ -78,7 +78,7 @@ export function getUserByEmail(email: string): (AuthUser & { password_hash: stri
     .prepare('SELECT id, name, email, role, password_hash FROM users WHERE email = ?')
     .get(email.toLowerCase());
   if (!row) return null;
-  return row as AuthUser & { password_hash: string };
+  return row as unknown as AuthUser & { password_hash: string };
 }
 
 export function authenticateUser(email: string, password: string): AuthUser | null {

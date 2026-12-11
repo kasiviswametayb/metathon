@@ -27,9 +27,11 @@ export default function MeetingPage() {
   const [listening, setListening] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [screenshotTick, setScreenshotTick] = useState(Date.now());
+  const [displayedScreenshotSrc, setDisplayedScreenshotSrc] = useState<string | null>(null);
   const [hasScreenshot, setHasScreenshot] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [handoffActive, setHandoffActive] = useState(false);
+  const [assignedOwner, setAssignedOwner] = useState<{ name: string; calendar_status?: string } | null>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [participants, setParticipants] = useState<any[]>([]);
   const [ending, setEnding] = useState(false);
@@ -50,18 +52,18 @@ export default function MeetingPage() {
       setRoomData(data);
       const status = data?.status ?? data?.meeting?.status;
       if (status === 'handoff') setHandoffActive(true);
+      if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
       if (data?.participants) setParticipants(data.participants);
-      setMessages((prev) =>
-        prev.length > 0
-          ? prev
-          : [
-              {
-                id: 'welcome',
-                sender: 'agent',
-                text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Ask me anything about the product.`,
-              },
-            ]
-      );
+      setMessages((prev) => {
+        if (prev.length > 0) return prev;
+        const welcome: ChatMessage = {
+          id: 'welcome',
+          sender: 'agent',
+          text: `Welcome! I'm ${data?.agentDisplayName || data?.agent?.name || 'your MetaMate guide'}. Ask me anything about the product.`,
+        };
+        const restored = Array.isArray(data?.chatMessages) ? data.chatMessages : [];
+        return restored.length > 0 ? restored : [welcome];
+      });
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to join meeting room'));
     } finally {
@@ -87,6 +89,24 @@ export default function MeetingPage() {
       window.clearInterval(clockTimer);
     };
   }, [roomId, !!roomData]);
+
+  // Preload next screenshot offscreen so the visible frame never flickers
+  useEffect(() => {
+    if (!roomId || !roomData) return;
+    let cancelled = false;
+    const nextUrl = `/api/meetings/${roomId}/screenshot?t=${screenshotTick}`;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) {
+        setDisplayedScreenshotSrc(nextUrl);
+        setHasScreenshot(true);
+      }
+    };
+    img.src = nextUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, !!roomData, screenshotTick]);
 
   // Poll events & participants in team view
   useEffect(() => {
@@ -154,6 +174,7 @@ export default function MeetingPage() {
       const data = res.data?.data;
       if (data?.demoMode) setDemoMode(true);
       if (data?.tool === 'handoff' || data?.handoff) setHandoffActive(true);
+      if (data?.assignedOwner) setAssignedOwner(data.assignedOwner);
 
       const replyText = data?.reply || 'Done.';
       setMessages((prev) => [
@@ -173,11 +194,19 @@ export default function MeetingPage() {
   async function triggerHandoff() {
     if (!roomId) return;
     try {
-      await api.post(`/meetings/${roomId}/handoff`, { reason: 'Requested from live room' });
+      const res = await api.post(`/meetings/${roomId}/handoff`, { reason: 'Requested from live room' });
+      const owner = res.data?.data?.assignedOwner;
+      if (owner) setAssignedOwner(owner);
       setHandoffActive(true);
       setMessages((prev) => [
         ...prev,
-        { id: `h-${Date.now()}`, sender: 'system', text: 'Handoff invitations sent to available teammates.' },
+        {
+          id: `h-${Date.now()}`,
+          sender: 'system',
+          text: owner
+            ? `Calendar checked — assigned ${owner.name} (${owner.calendar_status ?? 'available'}) and sent booking invite.`
+            : 'Handoff invitations sent to available teammates.',
+        },
       ]);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to send handoff invite'));
@@ -277,7 +306,11 @@ export default function MeetingPage() {
       {/* Handoff Banner */}
       {handoffActive && (
         <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex items-center justify-between text-sm text-amber-900">
-          <span>A teammate has been invited to join this room. Share or keep this room link open:</span>
+          <span>
+            {assignedOwner
+              ? `Calendar checked — Assigned owner: ${assignedOwner.name} (${assignedOwner.calendar_status ?? 'available'}). Keep or share this room link:`
+              : 'A teammate has been invited to join this room. Share or keep this room link open:'}
+          </span>
           <button
             onClick={copyRoomLink}
             className="px-3 py-1 rounded bg-white border border-amber-300 text-xs font-medium hover:bg-amber-100"
@@ -312,15 +345,13 @@ export default function MeetingPage() {
             <span className="text-xs text-emerald-600 font-medium">● 1s live feed</span>
           </div>
           <div className="flex-1 bg-slate-900 flex items-center justify-center p-2 relative overflow-hidden">
-            <img
-              src={`/api/meetings/${roomId}/screenshot?t=${screenshotTick}`}
-              alt="Live product view"
-              onLoad={() => setHasScreenshot(true)}
-              onError={() => setHasScreenshot(false)}
-              className={`max-w-full max-h-full rounded border border-slate-700 object-contain ${
-                hasScreenshot ? 'block' : 'hidden'
-              }`}
-            />
+            {displayedScreenshotSrc && (
+              <img
+                src={displayedScreenshotSrc}
+                alt="Live product view"
+                className="max-w-full max-h-full rounded border border-slate-700 object-contain block"
+              />
+            )}
             {!hasScreenshot && (
               <div className="text-center p-6 space-y-2">
                 <p className="text-sm text-slate-300 font-medium">Product browser starting up...</p>
@@ -349,14 +380,24 @@ export default function MeetingPage() {
                 <p className="text-xs text-slate-500">{speaking ? 'Speaking...' : asking ? 'Thinking...' : 'Ready'}</p>
               </div>
             </div>
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={voiceEnabled}
-                onChange={(e) => setVoiceEnabled(e.target.checked)}
-              />
-              Voice out
-            </label>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void sendQuestion('Give me a quick guided walkthrough of the main product features.')}
+                disabled={asking || status === 'ended'}
+                className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium hover:bg-blue-100 disabled:opacity-50"
+              >
+                Guided tour
+              </button>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={voiceEnabled}
+                  onChange={(e) => setVoiceEnabled(e.target.checked)}
+                />
+                Voice out
+              </label>
+            </div>
           </div>
 
           {/* Chat Feed */}

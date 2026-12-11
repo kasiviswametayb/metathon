@@ -7,8 +7,8 @@ import { sendMail, inviteUrl as buildInviteUrl } from '../lib/email.ts';
 import { logEvent } from '../lib/events.ts';
 import { validateProductUrlAsync } from '../lib/validate.ts';
 import { geminiAction, isGeminiAvailable } from '../lib/gemini.ts';
-import { buildPrompt, demoFallbackAnswer, isOutOfScope } from '../lib/agent.ts';
-import { navigateToPage, clickElement, scrollPage } from '../lib/browser.ts';
+import { buildPrompt, demoFallbackAnswer, isOutOfScope, type ChatTurn } from '../lib/agent.ts';
+import { navigateToPage, clickElement, scrollPage, getLivePageContext } from '../lib/browser.ts';
 import { getLatestScreenshot, refreshScreenshotNow, startLiveRoom, stopLiveRoom } from '../lib/live.ts';
 import { generateAndSendReport } from '../lib/report.ts';
 
@@ -32,19 +32,72 @@ function getMeetingContext(meeting: any) {
   return { request, agent, source, features };
 }
 
+function getRecentChat(meetingId: string) {
+  const rows = db()
+    .prepare("SELECT id, type, payload_json FROM events WHERE meeting_id = ? AND type IN ('QUESTION_ASKED','ANSWERED','HANDOFF_REQUESTED') ORDER BY ts ASC LIMIT 30")
+    .all(meetingId) as { id: string; type: string; payload_json: string | null }[];
+
+  const uiMessages: { id: string; sender: 'prospect' | 'agent' | 'system'; text: string; tool?: string }[] = [];
+  const turns: ChatTurn[] = [];
+
+  for (const r of rows) {
+    try {
+      const p = JSON.parse(r.payload_json || '{}');
+      if (r.type === 'QUESTION_ASKED' && p.question) {
+        uiMessages.push({ id: r.id, sender: 'prospect', text: p.question });
+        turns.push({ role: 'prospect', text: p.question });
+      } else if (r.type === 'ANSWERED' && p.reply) {
+        uiMessages.push({ id: r.id, sender: 'agent', text: p.reply, tool: p.tool });
+        turns.push({ role: 'agent', text: p.reply });
+      } else if (r.type === 'HANDOFF_REQUESTED') {
+        uiMessages.push({ id: r.id, sender: 'system', text: 'A teammate has been invited to join this room.' });
+      }
+    } catch {}
+  }
+
+  return { uiMessages, turns: turns.slice(-6) };
+}
+
 async function sendHandoffInvites(meeting: any, reason: string) {
   // Check if an invite was already accepted
   const alreadyAccepted = db()
     .prepare("SELECT id FROM invitations WHERE meeting_id = ? AND status = 'accepted'")
     .get(meeting.id);
   if (alreadyAccepted) {
-    return { invites: [], alreadyAccepted: true };
+    return { invites: [], alreadyAccepted: true, assignedOwner: null };
   }
 
   // Prefer SALES users first, fall back to ADMIN if no SALES exist
-  let roster = db().prepare("SELECT id, name, email, role FROM users WHERE role = 'SALES'").all() as any[];
-  if (roster.length === 0) {
-    roster = db().prepare("SELECT id, name, email, role FROM users WHERE role IN ('SALES','ADMIN')").all() as any[];
+  let candidates = db().prepare("SELECT id, name, email, role, calendar_status FROM users WHERE role = 'SALES'").all() as any[];
+  if (candidates.length === 0) {
+    candidates = db().prepare("SELECT id, name, email, role, calendar_status FROM users WHERE role IN ('SALES','ADMIN')").all() as any[];
+  }
+
+  // Calendar & active-call availability check
+  const availableCandidates = candidates.filter((u) => {
+    if (u.calendar_status === 'busy') return false;
+    const inOtherCall = db()
+      .prepare(
+        `SELECT p.id FROM participants p
+         JOIN meetings m ON p.meeting_id = m.id
+         WHERE p.user_id = ? AND p.left_at IS NULL AND m.status IN ('live','handoff') AND m.id != ?`
+      )
+      .get(u.id, meeting.id);
+    return !inOtherCall;
+  });
+
+  const roster = availableCandidates.length > 0 ? availableCandidates : candidates;
+  const assignedOwner = availableCandidates[0] ?? roster[0] ?? null;
+
+  logEvent(meeting.id, 'CALENDAR_CHECKED', {
+    totalCandidates: candidates.length,
+    availableCount: availableCandidates.length,
+    assignedOwner: assignedOwner ? { id: assignedOwner.id, name: assignedOwner.name, status: assignedOwner.calendar_status } : null,
+  });
+
+  if (assignedOwner) {
+    db().prepare('UPDATE meetings SET owner_user_id = ? WHERE id = ?').run(assignedOwner.id, meeting.id);
+    logEvent(meeting.id, 'OWNER_ASSIGNED', { userId: assignedOwner.id, name: assignedOwner.name, role: assignedOwner.role });
   }
 
   const { request } = getMeetingContext(meeting);
@@ -58,18 +111,25 @@ async function sendHandoffInvites(meeting: any, reason: string) {
       .prepare('INSERT INTO invitations (id, meeting_id, user_id, token, status, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, meeting.id, u.id, token, 'sent', expiresAt);
 
+    const isOwner = assignedOwner && assignedOwner.id === u.id;
     await sendMail({
       to: u.email,
-      subject: `MetaMate Handoff: ${request?.prospect_name ?? 'Prospect'} needs a teammate`,
-      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\n\nAccept the invite (valid 10 minutes): ${buildInviteUrl(token)}`,
+      subject: `MetaMate ${isOwner ? 'Booking Assigned' : 'Handoff'}: ${request?.prospect_name ?? 'Prospect'} needs a teammate`,
+      text: `Prospect: ${request?.prospect_name ?? 'Prospect'}\nReason: ${reason}\nCalendar status: ${u.calendar_status ?? 'available'}${isOwner ? ' (Assigned Owner)' : ''}\n\nAccept & join (valid 10 minutes): ${buildInviteUrl(token)}`,
     });
 
-    logEvent(meeting.id, 'INVITE_SENT', { userId: u.id, role: u.role });
+    logEvent(meeting.id, 'INVITE_SENT', { userId: u.id, role: u.role, assignedOwner: isOwner });
     invites.push({ id, userId: u.id });
   }
 
   db().prepare("UPDATE meetings SET status = 'handoff' WHERE id = ? AND status != 'ended'").run(meeting.id);
-  return { invites, alreadyAccepted: false };
+  return {
+    invites,
+    alreadyAccepted: false,
+    assignedOwner: assignedOwner
+      ? { id: assignedOwner.id, name: assignedOwner.name, email: assignedOwner.email, calendar_status: assignedOwner.calendar_status }
+      : null,
+  };
 }
 
 // GET /api/meetings - list meetings (team only)
@@ -136,6 +196,8 @@ router.get('/:roomId', (req: any, res) => {
   const jitsiRoom = `metamate-${roomId}`;
   const jitsiUrl = `https://meet.jit.si/${jitsiRoom}`;
 
+  const chatMessages = getRecentChat(meeting.id).uiMessages;
+
   // Prospect view: strictly limited fields only
   if (!req.user) {
     return res.json({
@@ -144,6 +206,7 @@ router.get('/:roomId', (req: any, res) => {
         status: meeting.status,
         agentDisplayName: agent?.name ?? 'MetaMate Agent',
         jitsiUrl,
+        chatMessages,
       },
     });
   }
@@ -154,6 +217,10 @@ router.get('/:roomId', (req: any, res) => {
     )
     .all(meeting.id);
 
+  const assignedOwner = meeting.owner_user_id
+    ? db().prepare('SELECT id, name, email, role, calendar_status FROM users WHERE id = ?').get(meeting.owner_user_id)
+    : null;
+
   res.json({
     ok: true,
     data: {
@@ -163,7 +230,9 @@ router.get('/:roomId', (req: any, res) => {
       features,
       knowledge: source ? { origin: source.origin, status: source.status, text: source.text } : null,
       participants,
+      assignedOwner,
       jitsiUrl,
+      chatMessages,
     },
   });
 });
@@ -190,9 +259,48 @@ router.post('/:roomId/ask', async (req: any, res) => {
   const { source, features } = getMeetingContext(meeting);
   const knowledgeText = source?.text ?? '';
   const productUrl = source?.origin ?? null;
+  const chatHistory = getRecentChat(meeting.id).turns;
+
+  async function executeTool(act: any): Promise<any> {
+    if (act.tool === 'navigateToPage') {
+      const targetUrl = String(act.args?.url || productUrl || '');
+      const check = await validateProductUrlAsync(targetUrl);
+      const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
+      if (!check.ok || check.host !== allowedHost) {
+        return { ok: false, error: 'Navigation outside product domain is blocked' };
+      }
+      const r = await navigateToPage(roomId, targetUrl, allowedHost);
+      if (r.ok) {
+        logEvent(meeting.id, 'PAGE_VISITED', { url: (r as any).url ?? targetUrl });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    if (act.tool === 'clickElement') {
+      const selector = String(act.args?.selector || act.args?.text || '');
+      const r = await clickElement(roomId, selector);
+      if (r.ok) {
+        logEvent(meeting.id, 'ACTION_DONE', { tool: 'clickElement', target: selector });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    if (act.tool === 'scrollPage') {
+      const direction = act.args?.direction === 'up' ? 'up' : 'down';
+      const amount = Number(act.args?.amount) || 500;
+      const r = await scrollPage(roomId, direction, amount);
+      if (r.ok) {
+        logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
+        await refreshScreenshotNow(roomId);
+      }
+      return r;
+    }
+    return { ok: true };
+  }
 
   let action: any;
   let demoMode = false;
+  let livePage = await getLivePageContext(roomId);
 
   if (isOutOfScope(question)) {
     action = {
@@ -202,20 +310,20 @@ router.post('/:roomId/ask', async (req: any, res) => {
     };
   } else if (isGeminiAvailable()) {
     try {
-      const prompt = buildPrompt(question, features, knowledgeText, productUrl);
+      const prompt = buildPrompt(question, features, knowledgeText, productUrl, livePage, chatHistory);
       action = await geminiAction(prompt);
     } catch {
       demoMode = true;
-      action = demoFallbackAnswer(question, features, knowledgeText, productUrl);
+      action = demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
     }
   } else {
     demoMode = true;
-    action = demoFallbackAnswer(question, features, knowledgeText, productUrl);
+    action = demoFallbackAnswer(question, features, knowledgeText, productUrl, livePage);
   }
 
   if (action.tool === 'handoff') {
     logEvent(meeting.id, 'HANDOFF_REQUESTED', { question });
-    await sendHandoffInvites(meeting, question);
+    const handoffRes = await sendHandoffInvites(meeting, question);
     return res.json({
       ok: true,
       data: {
@@ -223,39 +331,36 @@ router.post('/:roomId/ask', async (req: any, res) => {
         args: {},
         reply: action.reply || 'Let me bring in a teammate.',
         handoff: true,
+        assignedOwner: handoffRes.assignedOwner,
         demoMode,
       },
     });
   }
 
-  let result: any = { ok: true };
-  if (action.tool === 'navigateToPage') {
-    const targetUrl = String(action.args?.url || productUrl || '');
-    const check = await validateProductUrlAsync(targetUrl);
-    const allowedHost = productUrl ? new URL(productUrl).hostname.toLowerCase() : check.ok ? check.host : '';
-    if (!check.ok || check.host !== allowedHost) {
-      result = { ok: false, error: 'Navigation outside product domain is blocked' };
-    } else {
-      result = await navigateToPage(roomId, targetUrl, allowedHost);
-      if (result.ok) {
-        logEvent(meeting.id, 'PAGE_VISITED', { url: result.url });
-        await refreshScreenshotNow(roomId);
+  let result = await executeTool(action);
+
+  // 2-step verification loop: if browser navigated/clicked, let Gemini verify the new page & explain
+  if (result.ok && (action.tool === 'navigateToPage' || action.tool === 'clickElement') && isGeminiAvailable() && !demoMode) {
+    try {
+      livePage = await getLivePageContext(roomId);
+      const followUpPrompt = buildPrompt(
+        question,
+        features,
+        knowledgeText,
+        productUrl,
+        livePage,
+        chatHistory,
+        `${action.tool} succeeded (now on ${livePage?.url ?? 'updated page'}).`
+      );
+      const nextAction = await geminiAction(followUpPrompt);
+      if (nextAction.tool === 'say' || nextAction.tool === 'scrollPage' || nextAction.tool === 'clickElement') {
+        if (nextAction.tool !== 'say') {
+          await executeTool(nextAction);
+        }
+        action = nextAction;
       }
-    }
-  } else if (action.tool === 'clickElement') {
-    const selector = String(action.args?.selector || action.args?.text || '');
-    result = await clickElement(roomId, selector);
-    if (result.ok) {
-      logEvent(meeting.id, 'ACTION_DONE', { tool: 'clickElement', target: selector });
-      await refreshScreenshotNow(roomId);
-    }
-  } else if (action.tool === 'scrollPage') {
-    const direction = action.args?.direction === 'up' ? 'up' : 'down';
-    const amount = Number(action.args?.amount) || 500;
-    result = await scrollPage(roomId, direction, amount);
-    if (result.ok) {
-      logEvent(meeting.id, 'ACTION_DONE', { tool: 'scrollPage', direction, amount });
-      await refreshScreenshotNow(roomId);
+    } catch {
+      // Keep the first action's reply if follow-up fails
     }
   }
 
@@ -292,9 +397,9 @@ router.post('/:roomId/handoff', requireRole('ADMIN', 'SALES'), async (req: any, 
     ? req.body.reason.trim()
     : 'Team member requested handoff';
   logEvent(meeting.id, 'HANDOFF_REQUESTED', { by: req.user.id, reason });
-  const { invites } = await sendHandoffInvites(meeting, reason);
+  const { invites, assignedOwner } = await sendHandoffInvites(meeting, reason);
 
-  res.json({ ok: true, data: { status: 'handoff', invites } });
+  res.json({ ok: true, data: { status: 'handoff', invites, assignedOwner } });
 });
 
 // POST /api/meetings/:roomId/invite - SALES/ADMIN sends roster invites

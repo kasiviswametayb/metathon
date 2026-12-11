@@ -9,9 +9,23 @@ const router = Router();
 // GET /api/users - ADMIN
 router.get('/', requireRole('ADMIN'), (_req, res) => {
   const rows = db()
-    .prepare('SELECT id, name, email, role, created_at FROM users ORDER BY created_at DESC')
+    .prepare('SELECT id, name, email, role, calendar_status, created_at FROM users ORDER BY created_at DESC')
     .all();
   res.json({ ok: true, data: rows });
+});
+
+// PATCH /api/users/:id/availability - ADMIN or self
+router.patch('/:id/availability', requireRole('ADMIN', 'SALES', 'PRODUCT'), (req: any, res) => {
+  if (req.user?.role !== 'ADMIN' && req.user?.id !== req.params.id) {
+    return res.status(403).json({ ok: false, error: { code: 'FORBIDDEN', message: 'Insufficient permissions' } });
+  }
+  const body = z.object({ calendar_status: z.enum(['available', 'busy']) }).safeParse(req.body);
+  if (!body.success) {
+    return res.status(400).json({ ok: false, error: { code: 'INVALID_INPUT', message: 'calendar_status must be available or busy' } });
+  }
+  db().prepare('UPDATE users SET calendar_status = ? WHERE id = ?').run(body.data.calendar_status, req.params.id);
+  const updated = db().prepare('SELECT id, name, email, role, calendar_status, created_at FROM users WHERE id = ?').get(req.params.id);
+  res.json({ ok: true, data: updated });
 });
 
 // POST /api/users - ADMIN (name, email, role, temp password)

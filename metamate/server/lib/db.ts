@@ -1,11 +1,39 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 
 const DB_PATH = process.env.SQLITE_PATH
   ? path.resolve(process.cwd(), process.env.SQLITE_PATH)
   : path.join(process.cwd(), 'metamate.db');
 
-const dbInstance = new Database(DB_PATH);
+const rawDb = new DatabaseSync(DB_PATH);
+
+const dbInstance = {
+  prepare(sql: string) {
+    return rawDb.prepare(sql);
+  },
+  exec(sql: string) {
+    return rawDb.exec(sql);
+  },
+  pragma(pragmaStmt: string) {
+    rawDb.exec(`PRAGMA ${pragmaStmt};`);
+  },
+  transaction<T>(fn: () => T): () => T {
+    return () => {
+      rawDb.exec('BEGIN IMMEDIATE;');
+      try {
+        const result = fn();
+        rawDb.exec('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          rawDb.exec('ROLLBACK;');
+        } catch {}
+        throw err;
+      }
+    };
+  },
+};
+
 dbInstance.pragma('journal_mode = WAL');
 dbInstance.pragma('foreign_keys = ON');
 
@@ -36,6 +64,12 @@ function migrateLegacyTables() {
       dbInstance.exec('DROP TABLE IF EXISTS participants;');
       dbInstance.exec('DROP TABLE meetings;');
     }
+    if (tableExists('users') && !hasColumn('users', 'calendar_status')) {
+      dbInstance.exec("ALTER TABLE users ADD COLUMN calendar_status TEXT NOT NULL DEFAULT 'available';");
+    }
+    if (tableExists('meetings') && !hasColumn('meetings', 'owner_user_id')) {
+      dbInstance.exec('ALTER TABLE meetings ADD COLUMN owner_user_id TEXT;');
+    }
     if (tableExists('products')) {
       dbInstance.exec('DROP TABLE products;');
     }
@@ -54,6 +88,7 @@ export function initDb() {
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('ADMIN','SALES','PRODUCT')),
+      calendar_status TEXT NOT NULL DEFAULT 'available',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -102,6 +137,7 @@ export function initDb() {
       request_id TEXT,
       room_id TEXT NOT NULL UNIQUE,
       status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','live','handoff','ended')),
+      owner_user_id TEXT,
       started_at TEXT,
       ended_at TEXT,
       FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE SET NULL
