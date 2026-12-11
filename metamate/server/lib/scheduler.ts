@@ -1,7 +1,6 @@
 import cron from 'node-cron';
 import crypto from 'crypto';
 import { db } from './db.ts';
-import { sendMail, emailUrl } from './email.ts';
 import { logEvent } from './events.ts';
 
 let running = false;
@@ -47,25 +46,8 @@ export async function runSchedulerOnce(): Promise<{ processed: number; failed: n
 
       if (!claimed) continue;
 
-      const emailRes = await sendMail({
-        to: req.prospect_email,
-        subject: 'Your MetaMate demo room link',
-        text: `Hi ${req.prospect_name},\n\nYour demo room is ready: ${emailUrl(roomId)}\n\nOpen the link above when you are ready to start.`,
-      });
-
-      if (emailRes.ok) {
-        logEvent(meetingId, 'EMAIL_SENT', { roomId, simulated: !!emailRes.simulated });
-        processed++;
-      } else {
-        const revertTx = db().transaction(() => {
-          db().prepare("UPDATE requests SET status = 'pending', room_id = NULL WHERE id = ?").run(req.id);
-          logEvent(meetingId, 'ACTION_FAILED', { action: 'send_room_email', error: emailRes.error ?? 'Unknown error' });
-        });
-        try {
-          revertTx();
-        } catch {}
-        failed++;
-      }
+      logEvent(meetingId, 'SCHEDULER_PROCESSED', { roomId });
+      processed++;
     }
   } finally {
     running = false;
@@ -75,7 +57,7 @@ export async function runSchedulerOnce(): Promise<{ processed: number; failed: n
   return { processed, failed };
 }
 
-export function startScheduler(cronExpr = process.env.SCHEDULER_CRON ?? '*/5 * * * *') {
+export function startScheduler(cronExpr = process.env.SCHEDULER_CRON ?? '*/1 * * * *') {
   cron.schedule(cronExpr, () => {
     void runSchedulerOnce();
   });
