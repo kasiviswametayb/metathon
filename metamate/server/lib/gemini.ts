@@ -7,7 +7,7 @@ let cachedModel: any = null;
 
 function getModel() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.0-flash';
+  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash';
   if (!apiKey) return null;
 
   if (!cachedModel || cachedKey !== apiKey || cachedModelName !== modelName) {
