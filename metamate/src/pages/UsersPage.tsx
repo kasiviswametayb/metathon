@@ -77,44 +77,44 @@ export default function UsersPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Team Users & Roster</h1>
-        <p className="text-sm text-slate-600 mt-1">
+        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Team Users & Roster</h1>
+        <p className="text-sm text-slate-500 mt-1">
           Manage ADMIN, SALES, and PRODUCT accounts. Sales & Admin users receive handoff invites.
         </p>
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">{error}</div>
+        <div className="bg-red-50 border border-red-200 text-red-700 p-3.5 rounded-xl text-sm">{error}</div>
       )}
 
-      <form onSubmit={createUser} className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+      <form onSubmit={createUser} className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Name</label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Name</label>
           <input
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Jordan Lee"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Email</label>
           <input
             required
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="jordan@metamate.local"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Role</label>
           <select
             value={role}
             onChange={(e) => setRole(e.target.value as UserRole)}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
           >
             <option value="SALES">SALES</option>
             <option value="PRODUCT">PRODUCT</option>
@@ -122,7 +122,7 @@ export default function UsersPage() {
           </select>
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Temp Password</label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Temp Password</label>
           <input
             required
             type="password"
@@ -130,44 +130,44 @@ export default function UsersPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Min 6 chars"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
           />
         </div>
         <button
           type="submit"
           disabled={submitting}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+          className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 shadow-xs transition"
         >
           {submitting ? 'Adding...' : 'Add user'}
         </button>
       </form>
 
-      <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-x-auto">
+      <div className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-x-auto">
         <table className="w-full text-left border-collapse text-sm">
           <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
-              <th className="py-3 px-4 font-semibold">Name</th>
-              <th className="py-3 px-4 font-semibold">Email</th>
-              <th className="py-3 px-4 font-semibold">Role</th>
-              <th className="py-3 px-4 font-semibold">Calendar</th>
-              <th className="py-3 px-4 font-semibold text-right">Action</th>
+            <tr className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase tracking-wider text-slate-500">
+              <th className="py-3.5 px-4 font-semibold">Name</th>
+              <th className="py-3.5 px-4 font-semibold">Email</th>
+              <th className="py-3.5 px-4 font-semibold">Role</th>
+              <th className="py-3.5 px-4 font-semibold">Calendar</th>
+              <th className="py-3.5 px-4 font-semibold text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {users.map((u) => (
-              <tr key={u.id}>
-                <td className="py-3 px-4 font-medium text-slate-900">{u.name}</td>
-                <td className="py-3 px-4 text-slate-600">{u.email}</td>
-                <td className="py-3 px-4">
-                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-medium">
+              <tr key={u.id} className="hover:bg-slate-50/70 transition">
+                <td className="py-3.5 px-4 font-semibold text-slate-900">{u.name}</td>
+                <td className="py-3.5 px-4 text-slate-600">{u.email}</td>
+                <td className="py-3.5 px-4">
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/80 text-xs font-semibold">
                     {u.role}
                   </span>
                 </td>
-                <td className="py-3 px-4">
+                <td className="py-3.5 px-4">
                   <button
                     type="button"
                     onClick={() => void toggleAvailability(u)}
-                    className={`px-2 py-0.5 rounded text-xs font-medium border ${
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border transition ${
                       (u as any).calendar_status === 'busy'
                         ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                         : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
@@ -176,10 +176,10 @@ export default function UsersPage() {
                     {(u as any).calendar_status === 'busy' ? 'Busy' : 'Available'}
                   </button>
                 </td>
-                <td className="py-3 px-4 text-right">
+                <td className="py-3.5 px-4 text-right">
                   <button
                     onClick={() => setDeleteTarget(u)}
-                    className="text-xs font-medium text-red-600 hover:underline"
+                    className="text-xs font-semibold text-red-600 hover:text-red-700 px-2 py-1 rounded-lg hover:bg-red-50 transition"
                   >
                     Delete
                   </button>

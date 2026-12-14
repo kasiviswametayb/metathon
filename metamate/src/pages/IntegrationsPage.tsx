@@ -51,8 +51,8 @@ export default function IntegrationsPage() {
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Integrations</h1>
-        <p className="text-sm text-slate-600 mt-1">Video room providers available for live demos.</p>
+        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Integrations</h1>
+        <p className="text-sm text-slate-500 mt-1">Video room providers available for live demos.</p>
       </div>
 
       <div className="space-y-3">
@@ -61,10 +61,10 @@ export default function IntegrationsPage() {
           const status = conn?.status ?? (p.free ? 'connected' : 'not_connected');
           const connected = status === 'connected';
           return (
-            <div key={p.id} className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm flex items-center justify-between gap-4">
+            <div key={p.id} className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs flex items-center justify-between gap-4">
               <div>
-                <h3 className="font-semibold text-slate-900">{p.name}</h3>
-                <p className="text-sm text-slate-600 mt-0.5">{p.note}</p>
+                <h3 className="font-bold text-slate-900">{p.name}</h3>
+                <p className="text-sm text-slate-500 mt-0.5">{p.note}</p>
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <StatusBadge status={status} />
@@ -72,10 +72,10 @@ export default function IntegrationsPage() {
                   <button
                     onClick={() => void connect(p.id)}
                     disabled={!p.free}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
                       p.free
-                        ? 'bg-blue-600 text-white hover:bg-blue-700'
-                        : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700 shadow-xs'
+                        : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                     }`}
                   >
                     {p.free ? 'Connect' : 'Paid key required'}

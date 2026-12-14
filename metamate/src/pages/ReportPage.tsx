@@ -40,13 +40,13 @@ export default function ReportPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/reports" className="text-sm text-blue-600 hover:underline">
+        <Link to="/reports" className="text-sm font-medium text-blue-600 hover:underline">
           ← Back to reports
         </Link>
         <div className="flex items-center justify-between mt-2">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">Call Report</h1>
-            <p className="text-sm text-slate-600 mt-0.5">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Call Report</h1>
+            <p className="text-sm text-slate-500 mt-0.5">
               {request?.prospect_name ? `${request.prospect_name} (${request.prospect_email})` : `Room ${meeting.room_id}`}
             </p>
           </div>
@@ -55,8 +55,8 @@ export default function ReportPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">1. Features Shown</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">1. Features Shown</h2>
           <ul className="space-y-1.5 text-sm text-slate-700">
             {(report.features_shown ?? []).length === 0 ? (
               <li className="text-slate-400">None recorded</li>
@@ -66,8 +66,8 @@ export default function ReportPage() {
           </ul>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">2. Customer Needs</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">2. Customer Needs</h2>
           <ul className="space-y-1.5 text-sm text-slate-700">
             {(report.customer_needs ?? []).length === 0 ? (
               <li className="text-slate-400">None recorded</li>
@@ -77,8 +77,8 @@ export default function ReportPage() {
           </ul>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">3. Requirements</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">3. Requirements</h2>
           <ul className="space-y-1.5 text-sm text-slate-700">
             {(report.requirements ?? []).length === 0 ? (
               <li className="text-slate-400">None recorded</li>
@@ -88,16 +88,16 @@ export default function ReportPage() {
           </ul>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">4. Sentiment</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">4. Sentiment</h2>
           <div className="space-y-2 text-sm">
             {(report.sentiment ?? []).length === 0 ? (
               <p className="text-slate-400">No sentiment data</p>
             ) : (
               report.sentiment.map((s: any, i: number) => (
-                <div key={i} className="flex items-center justify-between border-b border-slate-100 pb-1.5 last:border-0">
+                <div key={i} className="flex items-center justify-between border-b border-slate-100 pb-2 last:border-0 last:pb-0">
                   <span className="font-medium text-slate-800">{s.topic}</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs capitalize">
+                  <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 text-xs font-medium capitalize">
                     {s.sentiment}
                   </span>
                 </div>
@@ -106,15 +106,15 @@ export default function ReportPage() {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm md:col-span-2">
-          <h2 className="text-sm font-semibold text-slate-900 mb-2">5. Business Analysis</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs md:col-span-2">
+          <h2 className="text-sm font-bold text-slate-900 mb-2">5. Business Analysis</h2>
           <p className="text-sm text-slate-700 leading-relaxed">
             {report.business_analysis || 'No analysis available.'}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">6. Handoffs & Open Questions</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">6. Handoffs & Open Questions</h2>
           <ul className="space-y-1.5 text-sm text-slate-700">
             {[...(report.handoffs ?? []), ...(report.open_questions ?? [])].length === 0 ? (
               <li className="text-slate-400">None</li>
@@ -126,8 +126,8 @@ export default function ReportPage() {
           </ul>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900 mb-3">Participants & Invitations</h2>
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900 mb-3">Participants & Invitations</h2>
           <div className="space-y-2 text-xs text-slate-700">
             {participants.map((p: any) => (
               <div key={p.id} className="flex justify-between">
@@ -138,7 +138,7 @@ export default function ReportPage() {
               </div>
             ))}
             {invitations.length > 0 && (
-              <div className="pt-2 border-t border-slate-100 space-y-1">
+              <div className="pt-2 border-t border-slate-100 space-y-1.5">
                 {invitations.map((inv: any) => (
                   <div key={inv.id} className="flex justify-between items-center">
                     <span>Invite → {inv.user_name || 'Teammate'}</span>

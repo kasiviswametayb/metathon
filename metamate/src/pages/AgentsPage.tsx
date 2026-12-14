@@ -51,17 +51,17 @@ export default function AgentsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Agents</h1>
-          <p className="text-sm text-slate-600 mt-1">Product agents trained from your live website knowledge.</p>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Agents</h1>
+          <p className="text-sm text-slate-500 mt-1">Product agents trained from your live website knowledge.</p>
         </div>
         {isAdmin && (
           <button
             onClick={() => navigate('/agents/new')}
-            className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 transition"
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2.5 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 shadow-xs transition"
           >
-            New agent
+            + New agent
           </button>
         )}
       </div>
@@ -74,30 +74,32 @@ export default function AgentsPage() {
           onAction={isAdmin ? () => navigate('/agents/new') : undefined}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {agents.map((a) => (
-            <div key={a.id} className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm flex flex-col justify-between gap-4">
-              <div className="space-y-2">
+            <div key={a.id} className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-slate-300/80 flex flex-col justify-between gap-4 transition">
+              <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-semibold text-slate-900">{a.name}</h3>
+                  <h3 className="font-bold text-slate-900 text-base">{a.name}</h3>
                   <StatusBadge status={a.status} />
                 </div>
                 {a.sources?.[0]?.origin && (
-                  <p className="text-xs text-slate-500 truncate">{a.sources[0].origin}</p>
+                  <p className="text-xs text-slate-500 truncate bg-slate-50 border border-slate-100 px-2.5 py-1.5 rounded-lg">
+                    {a.sources[0].origin}
+                  </p>
                 )}
-                <p className="text-xs text-slate-600">
+                <p className="text-xs font-medium text-slate-600">
                   {a.featureCount ?? 0} feature{(a.featureCount ?? 0) === 1 ? '' : 's'} learned
                 </p>
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <Link to={`/agents/${a.id}`} className="text-sm font-medium text-blue-600 hover:underline">
+                <Link to={`/agents/${a.id}`} className="text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline">
                   View details →
                 </Link>
                 {isAdmin && (
                   <button
                     onClick={() => setDeleteTarget(a)}
-                    className="text-xs font-medium text-red-600 hover:text-red-700"
+                    className="text-xs font-semibold text-red-600 hover:text-red-700 px-2 py-1 rounded-lg hover:bg-red-50 transition"
                   >
                     Delete
                   </button>

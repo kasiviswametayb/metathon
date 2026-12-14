@@ -104,38 +104,51 @@ export default function RequestDemoPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-lg shadow-sm p-8 space-y-6">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-indigo-50/50 flex flex-col items-center justify-center p-6">
+      <div className="w-full max-w-lg bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-200/60 p-8 space-y-6">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">M</span>
-            <span className="text-lg font-semibold text-slate-900">MetaMate</span>
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold shadow-xs">
+              M
+            </span>
+            <div>
+              <span className="block text-lg font-bold text-slate-900 leading-none">MetaMate</span>
+              <span className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider mt-0.5">
+                Interactive AI Walkthrough
+              </span>
+            </div>
           </div>
-          <Link to="/login" className="text-xs font-medium text-slate-500 hover:text-slate-700">
+          <Link
+            to="/login"
+            className="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition"
+          >
             Team login →
           </Link>
         </div>
 
         {submitted ? (
-          <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-6 space-y-4 text-center">
-            <h2 className="text-lg font-semibold text-emerald-900">Your session is confirmed</h2>
+          <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-6 space-y-4 text-center">
+            <div className="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto font-bold text-lg">
+              ✓
+            </div>
+            <h2 className="text-lg font-bold text-emerald-950">Your session is confirmed</h2>
             <p className="text-sm text-emerald-800">
               We&apos;ve queued your private meeting link for <strong>{prospectEmail}</strong>. It will arrive within 5 minutes.
             </p>
             {error && (
-              <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-2.5 rounded-lg">{error}</div>
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-2.5 rounded-xl">{error}</div>
             )}
-            <div className="pt-2 border-t border-emerald-200 space-y-2.5">
+            <div className="pt-3 border-t border-emerald-200/80 space-y-3">
               <p className="text-xs text-emerald-800">
                 Haven&apos;t received the meeting link yet, or ready to start right away?
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
                 {createdRequestId && (
                   <button
                     type="button"
                     onClick={() => void handleJoinNow()}
                     disabled={joiningNow}
-                    className="px-5 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 shadow-sm shadow-blue-600/20 transition"
                   >
                     {joiningNow ? 'Opening meeting room...' : 'Join Now'}
                   </button>
@@ -148,7 +161,7 @@ export default function RequestDemoPage() {
                     setProspectName('');
                     setProspectEmail('');
                   }}
-                  className="px-4 py-2.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-sm font-medium hover:bg-emerald-100"
+                  className="px-4 py-2.5 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-sm font-medium hover:bg-emerald-100 transition"
                 >
                   Submit another request
                 </button>
@@ -158,44 +171,44 @@ export default function RequestDemoPage() {
         ) : (
           <>
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">Request a Live Product Walkthrough</h1>
-              <p className="text-sm text-slate-600 mt-1">
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Request a Live Product Walkthrough</h1>
+              <p className="text-sm text-slate-500 mt-1.5">
                 Choose a product agent and enter your email. Our live AI guide will meet you in a private room.
               </p>
             </div>
 
             {error && (
-              <div className="bg-red-50 border border-red-200 text-red-700 text-sm p-3 rounded-lg">{error}</div>
+              <div className="bg-red-50 border border-red-200 text-red-700 text-sm p-3.5 rounded-xl">{error}</div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Your name</label>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Your name</label>
                 <input
                   required
                   value={prospectName}
                   onChange={(e) => setProspectName(e.target.value)}
                   placeholder="Alex Rivera"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Work email</label>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Work email</label>
                 <input
                   type="email"
                   required
                   value={prospectEmail}
                   onChange={(e) => setProspectEmail(e.target.value)}
                   placeholder="alex@company.com"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Product</label>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Product</label>
                 {agents.length === 0 ? (
-                  <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                  <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
                     No product agents are available yet. Ask your team admin to create one.
                   </p>
                 ) : (
@@ -203,7 +216,7 @@ export default function RequestDemoPage() {
                     required
                     value={agentId}
                     onChange={(e) => setAgentId(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
                   >
                     {agents.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -215,21 +228,21 @@ export default function RequestDemoPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Preferred time</label>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">Preferred time</label>
                 <input
                   type="datetime-local"
                   required
                   value={preferredTime || ''}
                   onChange={(e) => setPreferredTime(e.target.value || null)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-slate-50/40 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
                 />
-                <p className="text-xs text-slate-500">Select date and time for the demo</p>
+                <p className="text-xs text-slate-400 mt-1">Select date and time for the demo</p>
               </div>
 
               <button
                 type="submit"
                 disabled={submitting || agents.length === 0}
-                className="w-full bg-blue-600 text-white py-2.5 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
+                className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 shadow-sm shadow-blue-600/20 transition"
               >
                 {submitting ? 'Submitting...' : 'Request room link'}
               </button>

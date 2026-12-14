@@ -105,12 +105,17 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {/* Sidebar */}
-      <aside className="w-60 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0">
+      <aside className="w-64 bg-white border-r border-slate-200/80 flex flex-col justify-between shrink-0 shadow-xs">
         <div>
-          <div className="h-14 px-5 flex items-center border-b border-slate-200">
-            <Link to={user.role === 'PRODUCT' ? '/analytics' : '/requests'} className="flex items-center gap-2 font-semibold text-slate-900">
-              <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center text-sm font-bold">M</span>
-              <span>MetaMate</span>
+          <div className="h-16 px-5 flex items-center border-b border-slate-100">
+            <Link to={user.role === 'PRODUCT' ? '/analytics' : '/requests'} className="flex items-center gap-2.5 font-semibold text-slate-900 tracking-tight">
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
+                M
+              </span>
+              <div className="leading-tight">
+                <span className="block text-sm font-bold text-slate-900">MetaMate</span>
+                <span className="block text-[10px] font-medium text-slate-400 uppercase tracking-wider">AI Demo Studio</span>
+              </div>
             </Link>
           </div>
           <nav className="p-3 space-y-1">
@@ -120,33 +125,42 @@ export function AppShell() {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`block px-3 py-2 rounded-lg text-sm font-medium transition ${
-                    active ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-100'
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+                    active
+                      ? 'bg-blue-50/90 text-blue-700 shadow-2xs ring-1 ring-blue-100'
+                      : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {active && <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />}
                 </Link>
               );
             })}
-            <div className="pt-4 mt-4 border-t border-slate-200">
+            <div className="pt-4 mt-4 border-t border-slate-100">
               <Link
                 to="/request"
-                className="block px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-slate-500 hover:bg-slate-100/80 hover:text-slate-800 transition"
               >
-                Public Request Form ↗
+                <span>Public Request Form</span>
+                <span>↗</span>
               </Link>
             </div>
           </nav>
         </div>
 
-        <div className="p-4 border-t border-slate-200 space-y-2">
-          <div>
-            <p className="text-sm font-medium text-slate-900 truncate">{user.name}</p>
-            <p className="text-xs text-slate-500">{user.role}</p>
+        <div className="p-4 border-t border-slate-100 bg-slate-50/60 space-y-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-semibold shrink-0">
+              {user.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 truncate">{user.name}</p>
+              <p className="text-[11px] font-medium text-slate-500">{user.role}</p>
+            </div>
           </div>
           <button
             onClick={() => void logout()}
-            className="w-full text-left px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200"
+            className="w-full text-center px-3 py-2 rounded-xl text-xs font-medium text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 shadow-2xs transition"
           >
             Sign out
           </button>
@@ -155,38 +169,44 @@ export function AppShell() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between">
-          <div className="text-sm text-slate-500">Live Product Demo Platform</div>
-          <div className="flex items-center gap-3">
+        <header className="h-16 bg-white/90 backdrop-blur-xs border-b border-slate-200/80 px-6 flex items-center justify-between sticky top-0 z-10">
+          <div className="flex items-center gap-2 text-sm text-slate-500">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span className="font-medium text-slate-700">Live Product Demo Platform</span>
+          </div>
+          <div className="flex items-center gap-2.5">
             {demoMode && (
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                 DEMO MODE
               </span>
             )}
-            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200/70">
               {user.role}
             </span>
           </div>
         </header>
 
         {canHandleHandoff && invites.length > 0 && (
-          <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 space-y-2">
+          <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-200 px-6 py-3 space-y-2">
             {inviteError && <p className="text-xs text-red-700 font-medium">{inviteError}</p>}
             {invites.map((inv) => (
               <div key={inv.id} className="max-w-[1120px] mx-auto flex flex-wrap items-center justify-between gap-3 text-sm">
-                <div className="text-amber-950">
-                  <span className="font-semibold">Live teammate request:</span>{' '}
-                  <span>
-                    <strong>{inv.prospectName}</strong> is waiting in <strong>{inv.agentName}</strong>
-                    {user?.role === 'ADMIN' ? ` (assigned: ${inv.assigneeName})` : ''}
-                  </span>
+                <div className="flex items-center gap-2.5 text-amber-950">
+                  <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping shrink-0" />
+                  <div>
+                    <span className="font-semibold">Live teammate request:</span>{' '}
+                    <span>
+                      <strong>{inv.prospectName}</strong> is waiting in <strong>{inv.agentName}</strong>
+                      {user?.role === 'ADMIN' ? ` (assigned: ${inv.assigneeName})` : ''}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void acceptInvite(inv)}
                     disabled={busyToken === inv.token}
-                    className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
+                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 shadow-xs transition"
                   >
                     {busyToken === inv.token ? 'Joining...' : 'Accept & Join Call'}
                   </button>
@@ -194,7 +214,7 @@ export function AppShell() {
                     type="button"
                     onClick={() => void declineInvite(inv)}
                     disabled={busyToken === inv.token}
-                    className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-medium hover:bg-amber-100 disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 transition"
                   >
                     Decline
                   </button>
@@ -204,7 +224,7 @@ export function AppShell() {
           </div>
         )}
 
-        <main className="flex-1 p-6 max-w-[1120px] w-full mx-auto">
+        <main className="flex-1 p-6 md:p-8 max-w-[1120px] w-full mx-auto">
           <Outlet />
         </main>
       </div>

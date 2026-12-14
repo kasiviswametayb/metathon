@@ -504,18 +504,20 @@ export default function MeetingPage() {
 
   if (leftCall) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm max-w-md w-full p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto text-lg font-bold">
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-indigo-50/50 flex items-center justify-center p-6">
+        <div className="bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-200/60 max-w-md w-full p-8 text-center space-y-5">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto text-2xl font-bold">
             ✓
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Call ended</h1>
-          <p className="text-sm text-slate-600">
-            Thank you for joining the MetaMate walkthrough. A summary report has been sent to your email.
-          </p>
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Call ended</h1>
+            <p className="text-sm text-slate-500 leading-relaxed">
+              Thank you for joining the MetaMate walkthrough. A summary report has been sent to your email.
+            </p>
+          </div>
           <Link
             to="/request"
-            className="inline-block bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700"
+            className="inline-flex items-center justify-center bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 shadow-sm shadow-blue-600/20 transition"
           >
             Request another demo
           </Link>
@@ -530,20 +532,22 @@ export default function MeetingPage() {
   const jitsiDisplayName = encodeURIComponent(user?.name ?? 'Guest');
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-100/80 flex flex-col">
       {/* Topbar */}
-      <header className="h-14 bg-white border-b border-slate-200 px-5 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs font-bold">M</span>
-            <span>{agentName}</span>
+      <header className="h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200/90 px-5 flex items-center justify-between shrink-0 sticky top-0 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 font-semibold text-slate-900 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center text-xs font-bold shadow-xs shrink-0">
+              M
+            </span>
+            <span className="truncate font-bold tracking-tight">{agentName}</span>
           </div>
           <StatusBadge status={handoffActive ? 'handoff' : status} />
-          <span className="text-xs font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+          <span className="text-xs font-mono tabular-nums text-slate-600 bg-slate-100 border border-slate-200/70 px-2.5 py-1 rounded-lg">
             {mm}:{ss}
           </span>
           {demoMode && (
-            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
               DEMO MODE
             </span>
           )}
@@ -553,15 +557,15 @@ export default function MeetingPage() {
           <button
             type="button"
             onClick={() => setShowVideo((v) => !v)}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${showVideo
-              ? 'bg-blue-50 border-blue-300 text-blue-700'
-              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            className={`px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition ${showVideo
+              ? 'bg-blue-50 border-blue-200 text-blue-700 shadow-2xs'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-2xs'
               }`}
           >
             {showVideo ? 'Hide video' : 'Video call'}
           </button>
           {isTeam && (
-            <Link to="/requests" className="text-xs text-slate-600 hover:text-slate-900 px-2 py-1">
+            <Link to="/requests" className="text-xs font-medium text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition">
               Dashboard
             </Link>
           )}
@@ -572,7 +576,7 @@ export default function MeetingPage() {
                   type="button"
                   onClick={() => void sendQuestion("I'd like to speak with a teammate")}
                   disabled={asking}
-                  className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 transition"
                 >
                   Request teammate
                 </button>
@@ -581,7 +585,7 @@ export default function MeetingPage() {
                 type="button"
                 onClick={() => void leaveMeeting()}
                 disabled={ending}
-                className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 shadow-xs transition"
               >
                 {ending ? 'Leaving...' : 'Leave / End call'}
               </button>
@@ -592,7 +596,7 @@ export default function MeetingPage() {
               {!handoffActive && !humanJoined && (
                 <button
                   onClick={triggerHandoff}
-                  className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100"
+                  className="px-3.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
                 >
                   Bring in teammate
                 </button>
@@ -600,7 +604,7 @@ export default function MeetingPage() {
               <button
                 onClick={endMeeting}
                 disabled={ending}
-                className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50"
+                className="px-3.5 py-1.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 shadow-xs transition"
               >
                 {ending ? 'Ending...' : 'End meeting'}
               </button>
@@ -612,7 +616,7 @@ export default function MeetingPage() {
       {error && roomData && (
         <div className="bg-red-50 border-b border-red-200 px-5 py-2 flex items-center justify-between text-xs text-red-700">
           <span>{error}</span>
-          <button type="button" onClick={() => setError('')} className="font-medium underline">
+          <button type="button" onClick={() => setError('')} className="font-semibold underline">
             Dismiss
           </button>
         </div>
@@ -620,9 +624,10 @@ export default function MeetingPage() {
 
       {/* Handoff Banner */}
       {handoffActive && (
-        <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm text-amber-900">
-          <div className="space-y-1">
-            <span>
+        <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm text-amber-950">
+          <div className="space-y-1 flex items-center gap-2.5 flex-wrap">
+            <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" />
+            <span className="font-medium">
               {humanJoined
                 ? 'A teammate has joined the call.'
                 : assignedOwner
@@ -632,7 +637,7 @@ export default function MeetingPage() {
             {canControl && inviteLinks.length > 0 && (
               <div className="text-xs text-amber-800 flex flex-wrap gap-2">
                 {inviteLinks.map((inv, idx) => (
-                  <a key={idx} href={inv.inviteUrl} target="_blank" rel="noreferrer" className="underline font-medium">
+                  <a key={idx} href={inv.inviteUrl} target="_blank" rel="noreferrer" className="underline font-semibold">
                     Open invite for {inv.email} ↗
                   </a>
                 ))}
@@ -641,7 +646,7 @@ export default function MeetingPage() {
           </div>
           <button
             onClick={copyRoomLink}
-            className="px-3 py-1 rounded bg-white border border-amber-300 text-xs font-medium hover:bg-amber-100"
+            className="px-3 py-1 rounded-lg bg-white border border-amber-300 text-xs font-semibold hover:bg-amber-100 shadow-2xs transition"
           >
             {copied ? 'Copied!' : 'Copy room link'}
           </button>
@@ -649,12 +654,20 @@ export default function MeetingPage() {
       )}
 
       {/* Clean Non-Overlapping Meeting Room: Optional Video Call | Live Product Walkthrough | AI Guide & Chat */}
-      <div className="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-[1440px] w-full mx-auto">
+      <div className="flex-1 p-4 md:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-[1480px] w-full mx-auto">
         {showVideo && (
-          <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[520px]">
-            <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Video Call</h2>
-              <a href={jitsiUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">
+          <section className="lg:col-span-4 bg-white border border-slate-200/90 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-[560px]">
+            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-blue-500" />
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600">Video Call</h2>
+              </div>
+              <a
+                href={jitsiUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg transition"
+              >
                 Open tab ↗
               </a>
             </div>
@@ -662,7 +675,7 @@ export default function MeetingPage() {
               src={`${jitsiUrl}#config.prejoinPageEnabled=false&userInfo.displayName="${jitsiDisplayName}"`}
               title="Video Call"
               allow="camera; microphone; fullscreen; display-capture"
-              className="flex-1 w-full min-h-[460px] border-0 bg-slate-900"
+              className="flex-1 w-full min-h-[480px] border-0 bg-slate-900"
             />
           </section>
         )}
@@ -670,44 +683,55 @@ export default function MeetingPage() {
         {/* Live Product View */}
         <section
           className={`${showVideo ? 'lg:col-span-4' : 'lg:col-span-8'
-            } bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[520px]`}
+            } bg-white border border-slate-200/90 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-[560px]`}
         >
-          <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-600">Live Product Walkthrough</h2>
-            <span className="text-xs text-emerald-600 font-medium">● Live</span>
+          <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+              </div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600">Live Product Walkthrough</h2>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
           </div>
-          <div className="flex-1 bg-slate-900 flex items-center justify-center p-2 relative overflow-hidden">
+          <div className="flex-1 bg-slate-950 flex items-center justify-center p-3 relative overflow-hidden">
             {displayedScreenshotSrc && (
               <img
                 src={displayedScreenshotSrc}
                 alt="Live product view"
-                className="max-w-full max-h-full rounded border border-slate-700 object-contain block"
+                className="max-w-full max-h-full rounded-xl border border-slate-800 shadow-2xl object-contain block"
               />
             )}
             {caption && (
               <div className="absolute inset-x-4 bottom-4 flex justify-center pointer-events-none">
-                <p className="max-w-3xl rounded-md bg-black/75 px-4 py-2 text-center text-sm leading-snug text-white">
+                <p className="max-w-3xl rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 px-4 py-2.5 text-center text-sm leading-snug text-white shadow-lg">
                   {caption}
                 </p>
               </div>
             )}
             {!hasScreenshot && (
-              <div className="text-center p-6 space-y-2">
-                <p className="text-sm text-slate-300 font-medium">Preparing live product view...</p>
+              <div className="text-center p-8 space-y-2.5">
+                <div className="w-10 h-10 rounded-full border-2 border-slate-700 border-t-blue-500 animate-spin mx-auto" />
+                <p className="text-sm text-slate-200 font-medium">Preparing live product view...</p>
                 <p className="text-xs text-slate-400">
                   MetaMate is loading the product so you can see the walkthrough here.
                 </p>
               </div>
             )}
             {needsStartGate && status !== 'ended' && (
-              <div className="absolute inset-0 bg-slate-900/75 backdrop-blur-[2px] flex items-center justify-center p-6 z-10">
-                <div className="bg-white border border-slate-200 rounded-lg shadow-md max-w-sm w-full p-6 text-center space-y-4">
-                  <div className="w-11 h-11 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mx-auto font-bold">
+              <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-6 z-10">
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-sm w-full p-7 text-center space-y-5">
+                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center mx-auto text-xl font-bold shadow-md shadow-blue-600/25">
                     ▶
                   </div>
-                  <div className="space-y-1">
-                    <h3 className="text-base font-semibold text-slate-900">Ready for your live walkthrough</h3>
-                    <p className="text-xs text-slate-600">
+                  <div className="space-y-1.5">
+                    <h3 className="text-lg font-bold text-slate-900 tracking-tight">Ready for your live walkthrough</h3>
+                    <p className="text-xs text-slate-500 leading-relaxed">
                       Click below to enable AI voice narration and begin the guided tour of {agentName}.
                     </p>
                   </div>
@@ -715,7 +739,7 @@ export default function MeetingPage() {
                     <button
                       type="button"
                       onClick={startDemoWithVoice}
-                      className="w-full bg-blue-600 text-white py-2.5 px-4 rounded-lg text-sm font-medium hover:bg-blue-700 transition"
+                      className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white py-2.5 px-4 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 shadow-sm shadow-blue-600/20 transition"
                     >
                       Start Demo with Voice
                     </button>
@@ -725,7 +749,7 @@ export default function MeetingPage() {
                         primeSpeechSynthesis();
                         setNeedsStartGate(false);
                       }}
-                      className="w-full py-2 px-4 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100"
+                      className="w-full py-2 px-4 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 transition"
                     >
                       Skip tour & ask questions directly
                     </button>
@@ -737,20 +761,24 @@ export default function MeetingPage() {
         </section>
 
         {/* Right: AI Guide, Optional Video & Chat */}
-        <section className="lg:col-span-4 bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col overflow-hidden min-h-[520px]">
+        <section className="lg:col-span-4 bg-white border border-slate-200/90 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-[560px]">
           {/* Avatar Panel */}
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-            <div className="flex items-center gap-3">
-              <div className={`w-10 h-10 rounded-full flex items-center justify-center bg-blue-100 border border-blue-200 ${speaking ? 'animate-pulse ring-2 ring-blue-400' : ''}`}>
-                <svg viewBox="0 0 36 36" className="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" strokeWidth="2">
+          <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-slate-50 to-blue-50/40">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xs shrink-0 transition ${
+                  speaking ? 'animate-pulse ring-4 ring-blue-400/30' : ''
+                }`}
+              >
+                <svg viewBox="0 0 36 36" className="w-6 h-6 text-white" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="18" cy="14" r="6" />
                   <path d="M8 29c2-5 18-5 20 0" strokeLinecap="round" />
-                  {speaking && <circle cx="18" cy="18" r="16" strokeDasharray="4 4" className="opacity-50" />}
+                  {speaking && <circle cx="18" cy="18" r="16" strokeDasharray="4 4" className="opacity-60" />}
                 </svg>
               </div>
-              <div>
-                <p className="text-sm font-semibold text-slate-900">{agentName}</p>
-                <p className="text-xs text-slate-500">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">{agentName}</p>
+                <p className="text-xs font-medium text-slate-500">
                   {tourRunning && tourProgress
                     ? `Tour step ${tourProgress.current}/${tourProgress.total}...`
                     : speaking
@@ -761,12 +789,12 @@ export default function MeetingPage() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {tourRunning ? (
                 <button
                   type="button"
                   onClick={stopGuidedWalkthrough}
-                  className="px-2.5 py-1 rounded-md bg-amber-50 border border-amber-300 text-amber-800 text-xs font-medium hover:bg-amber-100"
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
                 >
                   Stop tour
                 </button>
@@ -779,54 +807,55 @@ export default function MeetingPage() {
                     void startGuidedWalkthrough();
                   }}
                   disabled={asking || status === 'ended'}
-                  className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium hover:bg-blue-100 disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 text-xs font-semibold hover:bg-blue-100 disabled:opacity-50 transition"
                 >
                   Guided tour
                 </button>
               )}
-              <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={voiceEnabled}
                   onChange={(e) => setVoiceEnabled(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
-                Voice out
+                Voice
               </label>
             </div>
           </div>
 
           {/* Chat Feed */}
-          <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[420px]">
+          <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[430px] bg-slate-50/40">
             {messages.map((m) => (
               <div
                 key={m.id}
-                className={`p-3 rounded-lg text-sm ${m.sender === 'prospect'
-                  ? 'bg-blue-600 text-white ml-8'
+                className={`px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed shadow-2xs ${m.sender === 'prospect'
+                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white ml-8 rounded-br-sm'
                   : m.sender === 'system'
-                    ? 'bg-amber-50 text-amber-800 border border-amber-200 text-xs'
-                    : 'bg-slate-100 text-slate-800 mr-8'
+                    ? 'bg-amber-50 text-amber-900 border border-amber-200/80 text-xs'
+                    : 'bg-white text-slate-800 border border-slate-200/80 mr-8 rounded-bl-sm'
                   }`}
               >
                 {m.tool && m.sender === 'agent' && (
-                  <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold mb-1">
+                  <span className="inline-block text-[10px] uppercase tracking-wider text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded font-semibold mb-1">
                     {m.tool}
                   </span>
                 )}
-                {m.text}
+                <div>{m.text}</div>
               </div>
             ))}
           </div>
 
           {/* Input + Voice Controls */}
-          <div className="p-3 border-t border-slate-200 flex gap-2">
+          <div className="p-3.5 border-t border-slate-100 bg-white flex gap-2">
             <button
               type="button"
               onClick={startVoiceInput}
               disabled={listening || asking}
               title="Speak question (Chrome)"
-              className={`px-3 py-2 rounded-lg border text-xs font-medium transition ${listening
+              className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition ${listening
                 ? 'bg-red-50 border-red-300 text-red-700 animate-pulse'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                 }`}
             >
               {listening ? 'Listening...' : 'Mic'}
@@ -841,7 +870,7 @@ export default function MeetingPage() {
                 }
               }}
               placeholder="Ask about a feature..."
-              className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="flex-1 border border-slate-200 bg-slate-50/60 focus:bg-white rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-blue-500/15 focus:border-blue-500 transition"
             />
             <button
               type="button"
@@ -850,7 +879,7 @@ export default function MeetingPage() {
                 void sendQuestion();
               }}
               disabled={asking || !question.trim()}
-              className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+              className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2.5 rounded-xl text-sm font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 shadow-xs transition"
             >
               {asking ? '...' : 'Ask'}
             </button>
